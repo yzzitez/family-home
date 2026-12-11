@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F20B0B0B"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/pinTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/hint_pin"
+        android:textColor="@color/white"
+        android:textSize="22sp" />
+
+    <EditText
+        android:id="@+id/pinInput"
+        android:layout_width="240dp"
+        android:layout_height="72dp"
+        android:layout_marginTop="24dp"
+        android:background="#33FFFFFF"
+        android:gravity="center"
+        android:inputType="number"
+        android:letterSpacing="0.6"
+        android:maxLength="4"
+        android:textColor="@color/white"
+        android:textSize="40sp"
+        android:importantForAutofill="no" />
+
+    <TextView
+        android:id="@+id/pinError"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:textColor="#FFFF5252"
+        android:textSize="16sp"
+        android:visibility="invisible" />
+</LinearLayout>

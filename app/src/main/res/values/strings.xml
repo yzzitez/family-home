@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">家庭桌面</string>
+    <string name="home_bar">回首页</string>
+    <string name="settings_title">家属设置</string>
+    <string name="settings_section_family">家人</string>
+    <string name="settings_section_apps">应用</string>
+    <string name="settings_section_maintain">维护</string>
+    <string name="settings_section_diag">诊断</string>
+    <string name="add_family">添加家人</string>
+    <string name="pick_photo">选照片</string>
+    <string name="take_photo">拍照</string>
+    <string name="record_voice">录音 3 秒</string>
+    <string name="hint_name">称呼（如：大儿子）</string>
+    <string name="hint_wechat">微信备注名（必须与微信里完全一致）</string>
+    <string name="hint_pin">请输入 4 位数字</string>
+    <string name="pin_wrong">密码不对</string>
+    <string name="maintain_mode">维护模式（锁失效 10 分钟）</string>
+    <string name="restore_launcher">恢复系统桌面</string>
+    <string name="export_config">导出配置</string>
+    <string name="import_config">导入配置</string>
+    <string name="wechat_switch">视频自动拨打总开关</string>
+    <string name="access_on">无障碍服务：已开启</string>
+    <string name="access_off">无障碍服务：未开启（点此去开启）</string>
+    <string name="wx_version">微信版本：%1$s</string>
+    <string name="last_call">上次自动拨号：%1$s</string>
+    <string name="saving">已保存</string>
+    <string name="bar_height">回家条高度</string>
+    <string name="bar_hide">临时隐藏 30 分钟</string>
+
+    <string name="access_desc">用于在微信里帮长辈自动发起视频通话</string>
+    <string name="guard_desc">用于拦住通知栏和最近任务，让长辈不会误退出首页</string>
+
+    <string name="speak_calling">正在打给%1$s</string>
+    <string name="speak_open">%1$s，再按一下就打开</string>
+    <string name="speak_call_hint">%1$s，再按一下就打电话</string>
+    <string name="speak_need_help">请找家人帮忙</string>
+    <string name="speak_wechat_missing">没有找到微信，请找家人帮忙</string>
+    <string name="accept_call">接听</string>
+    <string name="decline_call">挂断</string>
+
+    <!-- settings-ui 追加：设置页 / 相册页 -->
+    <string name="settings_delete">删除</string>
+    <string name="settings_deleted">已删除</string>
+    <string name="hint_label">名称（例：抖音）</string>
+    <string name="hint_pkg">包名（例：com.ss.android.ugc.aweme）</string>
+    <string name="bar_h40">40 dp</string>
+    <string name="bar_h56">56 dp</string>
+    <string name="bar_h72">72 dp</string>
+    <string name="maintain_on">维护模式已开启 10 分钟</string>
+    <string name="export_ok">配置已导出</string>
+    <string name="export_fail">导出失败</string>
+    <string name="import_ok">配置已导入</string>
+    <string name="import_fail">导入失败：文件格式不对</string>
+    <string name="mic_denied">没有麦克风权限</string>
+    <string name="record_start">开始录音 3 秒</string>
+    <string name="record_done">录音已保存</string>
+    <string name="record_fail">录音失败</string>
+    <string name="photo_fail">照片处理失败</string>
+    <string name="camera_missing">没有找到相机</string>
+    <string name="not_installed">未安装</string>
+    <string name="gallery_empty">相册里还没有照片</string>
+    <string name="gallery_tap_hint">点一下屏幕回首页</string>
+
+    <!-- integrator 合并：CallBridge / WeChatCallService 的拨号状态文案 -->
+    <string name="call_state_fail_no_remark">失败：没有配置微信备注名</string>
+    <string name="call_state_skip_disabled">未拨号：自动拨打已关闭</string>
+    <string name="call_state_fail_no_wechat">失败：没有安装微信</string>
+    <string name="call_state_fail_blocked">失败：微信被系统拦下</string>
+    <string name="call_state_pending">进行中：%1$s</string>
+    <string name="call_state_success">成功：%1$s %2$s</string>
+    <string name="call_state_fail">失败：%1$s %2$s</string>
+    <string name="call_fail_total_timeout">总共 %1$d 秒没走到视频通话</string>
+    <string name="call_fail_interrupted">系统中断了自动拨号</string>
+    <string name="call_fail_left_wechat">微信不在前台了</string>
+    <string name="call_fail_contact_missing">通讯录里找不到「%1$s」</string>
+    <string name="call_fail_not_contacts_page">不在通讯录页面，找不到「%1$s」</string>
+    <string name="call_fail_home_timeout">微信首页没等出来</string>
+    <string name="call_fail_contacts_timeout">找不到「%1$s」</string>
+    <string name="call_fail_contact_timeout">通讯录里找不到「%1$s」</string>
+    <string name="call_fail_menu_timeout">联系人页没有「%1$s」</string>
+    <string name="call_fail_video_timeout">没有「%1$s」</string>
+    <string name="call_fail_unknown_step">不知道卡在哪一步了</string>
+
+    <!-- integrator 合并：HomeBarService 前台通知与回家条文字（barLabel 复用 home_bar） -->
+    <string name="bar_channel_name">回家条</string>
+    <string name="bar_channel_desc">让老人随时能回到桌面</string>
+    <string name="bar_notif_title">家庭桌面</string>
+    <string name="bar_notif_text">回家条已常驻，点一下回首页</string>
+
+    <!-- integrator：把 HomeActivity / PinActivity 里残留的两处中文字面量收进资源 -->
+    <string name="not_installed_toast">没有安装该应用</string>
+    <string name="pin_set_title">设置 4 位密码</string>
+</resources>

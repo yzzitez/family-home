@@ -1,0 +1,209 @@
+package com.family.home
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.family.home.data.ConfigRepository
+import com.family.home.data.Tile
+import com.family.home.ui.TileView
+import com.family.home.voice.Speaker
+import java.io.File
+
+/**
+ * 唯一的首页。3 行 × 2 列，永不滚动。
+ * 交互：第一次点 = 选中 + 播报；3 秒内再点同一格 = 执行。
+ */
+class HomeActivity : AppCompatActivity() {
+
+    private lateinit var config: ConfigRepository
+    private val tiles = ArrayList<TileView>()
+    private val data = ArrayList<Tile>()
+
+    private var pendingIndex = -1
+    private var pendingAt = 0L
+    private val confirmWindow = 3_000L
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_home)
+
+        config = ConfigRepository.get(this)
+        Speaker.init(this)
+
+        val ids = intArrayOf(R.id.tile0, R.id.tile1, R.id.tile2, R.id.tile3, R.id.tile4, R.id.tile5)
+        ids.forEachIndexed { i, id ->
+            val v = findViewById<TileView>(id)
+            tiles.add(v)
+            v.setOnClickListener { onTileClick(i) }
+        }
+
+        bindSettingsHotspot(findViewById(R.id.settingsHotspot))
+        startHomeBar()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bind()
+        clearPending()
+    }
+
+    private fun bind() {
+        data.clear()
+        data.addAll(config.tiles)
+        tiles.forEachIndexed { i, v ->
+            val t = data.getOrNull(i)
+            if (t == null) {
+                v.visibility = View.INVISIBLE
+                return@forEachIndexed
+            }
+            v.visibility = View.VISIBLE
+            v.bgColor = t.color
+            v.label = t.label
+            v.setPhoto(t.photoPath?.let { loadBitmap(it) })
+            v.setIcon(if (t.kind == Tile.Kind.APP) loadIcon(t.pkg) else null)
+            v.setTag(R.id.tile0, t.id)
+        }
+    }
+
+    private fun loadBitmap(path: String): android.graphics.Bitmap? =
+        runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+
+    private fun loadIcon(pkg: String?): android.graphics.Bitmap? {
+        if (pkg == null) return null
+        return runCatching {
+            val d = packageManager.getApplicationIcon(pkg)
+            val w = d.intrinsicWidth.coerceAtLeast(1)
+            val h = d.intrinsicHeight.coerceAtLeast(1)
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            d.setBounds(0, 0, w, h)
+            d.draw(c)
+            bmp
+        }.getOrNull()
+    }
+
+    // ---- 电视式交互 ----
+
+    private fun onTileClick(index: Int) {
+        val now = SystemClock.uptimeMillis()
+        if (pendingIndex == index && now - pendingAt <= confirmWindow) {
+            execute(index)
+            clearPending()
+            return
+        }
+        select(index, now)
+    }
+
+    private fun select(index: Int, now: Long) {
+        clearPending()
+        pendingIndex = index
+        pendingAt = now
+        tiles.getOrNull(index)?.selected = true
+
+        val t = data.getOrNull(index) ?: return
+        val voice = t.voicePath?.let { File(it) }?.takeIf { it.exists() }
+        val text = when (t.kind) {
+            Tile.Kind.PERSON -> getString(R.string.speak_call_hint, t.label)
+            else -> getString(R.string.speak_open, t.label)
+        }
+        Speaker.say(text, voice)
+
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed({ clearPending() }, confirmWindow)
+    }
+
+    private fun clearPending() {
+        pendingIndex = -1
+        tiles.forEach { it.selected = false }
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    private fun execute(index: Int) {
+        val t = data.getOrNull(index) ?: return
+        vibrate()
+        when (t.kind) {
+            Tile.Kind.PERSON -> startWeChatCall(t)
+            Tile.Kind.APP -> launchApp(t.pkg)
+            Tile.Kind.GALLERY -> startActivity(Intent(this, GalleryActivity::class.java))
+        }
+    }
+
+    private fun startWeChatCall(t: Tile) {
+        val remark = t.wechatRemark
+        if (!config.wechatEnabled || remark.isNullOrBlank()) {
+            Speaker.say(getString(R.string.speak_need_help))
+            return
+        }
+        Speaker.say(getString(R.string.speak_calling, t.label))
+        com.family.home.access.CallBridge.request(this, remark)
+    }
+
+    private fun launchApp(pkg: String?) {
+        if (pkg == null) return
+        val i = packageManager.getLaunchIntentForPackage(pkg)
+        if (i == null) {
+            Speaker.say(getString(R.string.speak_need_help))
+            Toast.makeText(this, getString(R.string.not_installed_toast), Toast.LENGTH_SHORT).show()
+            return
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(i) }
+    }
+
+    private fun vibrate() {
+        runCatching {
+            val v = getSystemService(android.os.Vibrator::class.java)
+            v?.vibrate(android.os.VibrationEffect.createOneShot(60, 120))
+        }
+    }
+
+    // ---- 设置页入口：长按右下角 3 秒 ----
+
+    private fun bindSettingsHotspot(hotspot: View) {
+        val holdMs = 3_000L
+        var runnable: Runnable? = null
+        hotspot.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    runnable = Runnable { openSettings() }
+                    // 不用 !!：可空类型在这里本来就允许为空，交给 ?. 一层挡掉即可
+                    runnable?.let { handler.postDelayed(it, holdMs) }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    runnable?.let { handler.removeCallbacks(it) }
+                    runnable = null
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun openSettings() {
+        clearPending()
+        startActivity(Intent(this, PinActivity::class.java))
+    }
+
+    private fun startHomeBar() {
+        val i = Intent(this, com.family.home.float.HomeBarService::class.java)
+        ContextCompat.startForegroundService(this, i)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // 首页上按返回什么也不做，避免老人退出到系统桌面
+        clearPending()
+    }
+}

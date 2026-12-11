@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  回家条底色。要求"整条深色 #F21F1F1F"，这里用一个 layer-list：
+  第一层是几乎不透明的深色底，保证在任何浅色 App（微信、相册）上面白字都看得清；
+  第二层是顶部 1dp 的极淡白线，让条和下面内容之间有条边界，否则全黑条会糊在一起。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#F21F1F1F" />
+        </shape>
+    </item>
+
+    <item
+        android:gravity="top"
+        android:height="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#33FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

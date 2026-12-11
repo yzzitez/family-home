@@ -1,0 +1,18 @@
+# 构建产物
+build/
+app/build/
+.gradle/
+local.properties
+captures/
+*.hprof
+
+# 签名文件：只能在 CI secret 里，绝不入库
+*.jks
+*.keystore
+familyhome.jks
+
+# IDE / 系统
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
