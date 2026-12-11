@@ -92,6 +92,11 @@ family-home/
 
    keystore 一定要留档：换了签名，老人手机上装新包就必须先卸载（会丢配置和照片）。
 
+   **手上没有 JDK、也没有现成 keystore 时**：push 上去后，先在 Actions 里手动跑一次
+   `Make keystore`（`.github/workflows/make-keystore.yml`，`workflow_dispatch`，填 alias 和口令），
+   跑完从该次运行的 Summary 里复制 `KEYSTORE_BASE64` 整行，同时下载 artifact `familyhome-keystore`
+   并把 `familyhome.jks` 离线存一份。之后再回来填上面 4 个 secret。
+
 2. `push` 到 `main`，或 Actions 页面手动 `Run workflow`（`workflow_dispatch`）。
 3. 跑完在 Actions → 该次运行 → Artifacts 下载 `family-home-apk`（`app/build/outputs/apk/release/*.apk`，保留 30 天）。日志尾部会打印 `BUILD SUCCESSFUL`。
 
