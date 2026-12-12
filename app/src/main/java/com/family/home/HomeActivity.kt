@@ -1,14 +1,18 @@
 package com.family.home
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.family.home.data.ConfigRepository
 import com.family.home.data.Tile
 import com.family.home.ui.TileView
@@ -37,6 +41,7 @@ class HomeActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_home)
+        applyImmersive()
 
         config = ConfigRepository.get(this)
         Speaker.init(this)
@@ -59,6 +64,37 @@ class HomeActivity : AppCompatActivity() {
         bind()
         bindWallpaper()
         clearPending()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // 从别的页面或弹窗回来后，状态栏/导航键可能被系统重新显示，这里再藏一次。
+        if (hasFocus) applyImmersive()
+    }
+
+    /**
+     * 首页全屏：隐藏状态栏和底部导航键，只剩桌面本身。
+     * Android 11+ 不允许永久隐藏，边缘上滑会临时露出，几秒后自动收回。
+     */
+    private fun applyImmersive() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.apply {
+                hide(WindowInsets.Type.systemBars())
+                systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                )
+        }
     }
 
     private fun bind() {
