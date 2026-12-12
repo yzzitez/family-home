@@ -17,8 +17,9 @@ android {
 
     signingConfigs {
         create("release") {
-            val ksPath = System.getenv("KEYSTORE_PATH") ?: "familyhome.jks"
-            storeFile = file(ksPath)
+            // 相对路径按「仓库根目录」解析：CI 把 jks 解码在根目录，本机放 signing/ 也行
+            val ksPath = System.getenv("KEYSTORE_PATH") ?: "signing/familyhome.jks"
+            storeFile = rootProject.file(ksPath)
             storePassword = System.getenv("KEYSTORE_PASSWORD")
             keyAlias = System.getenv("KEY_ALIAS")
             keyPassword = System.getenv("KEY_PASSWORD")

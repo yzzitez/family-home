@@ -14,7 +14,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.family.home.R
@@ -131,9 +130,14 @@ class GuardService : AccessibilityService() {
     private fun isNotificationPanel(event: AccessibilityEvent): Boolean {
         val cls = event.className?.toString() ?: ""
         if (NOTIFICATION_HINTS.any { cls.contains(it) }) return true
-        // 类名不认识的机型，用窗口类型兜底：通知面板在无障碍里是 TYPE_NOTIFICATION
-        return event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            hasWindowType(AccessibilityWindowInfo.TYPE_NOTIFICATION)
+        // 类名不认识的机型，翻窗口列表看根节点类名兜底（无障碍里没有「通知面板」这种窗口类型）
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return false
+        val ws = windows ?: return false
+        for (w in ws) {
+            val rootCls = w.root?.className?.toString() ?: continue
+            if (NOTIFICATION_HINTS.any { rootCls.contains(it, ignoreCase = true) }) return true
+        }
+        return false
     }
 
     /**
@@ -151,14 +155,6 @@ class GuardService : AccessibilityService() {
             val root = runCatching { w.root }.getOrNull() ?: continue
             val rootCls = root.className?.toString() ?: ""
             if (RECENTS_HINTS.any { rootCls.contains(it, ignoreCase = true) }) return true
-        }
-        return false
-    }
-
-    private fun hasWindowType(type: Int): Boolean {
-        val ws = windows ?: return false
-        for (w in ws) {
-            if (w.type == type) return true
         }
         return false
     }

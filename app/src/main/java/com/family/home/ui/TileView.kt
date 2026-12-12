@@ -113,12 +113,15 @@ class TileView @JvmOverloads constructor(
             }
             canvas.clipPath(circle)
             val side = minOf(target.width, target.height).toFloat()
-            val src = android.graphics.RectF(
-                (target.width - side) / 2f, (target.height - side) / 2f,
-                (target.width + side) / 2f, (target.height + side) / 2f
+            // 源矩形必须是整型 Rect（Canvas 没有 RectF 源的 drawBitmap 重载）
+            val src = android.graphics.Rect(
+                ((target.width - side) / 2f).toInt(), ((target.height - side) / 2f).toInt(),
+                ((target.width + side) / 2f).toInt(), ((target.height + side) / 2f).toInt()
             )
-            val dst = android.graphics.RectF(cx - imgD / 2f, cy - imgD / 2f, cx + imgD / 2f, cy + imgD / 2f)
-            canvas.drawBitmap(target, src, dst, imgPaint)
+            if (side > 0f && imgD > 0f && src.width() > 0 && src.height() > 0) {
+                val dst = android.graphics.RectF(cx - imgD / 2f, cy - imgD / 2f, cx + imgD / 2f, cy + imgD / 2f)
+                canvas.drawBitmap(target, src, dst, imgPaint)
+            }
             canvas.restore()
         }
 
