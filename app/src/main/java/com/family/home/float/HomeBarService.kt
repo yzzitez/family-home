@@ -15,7 +15,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
@@ -48,10 +47,7 @@ class HomeBarService : Service() {
     private var barView: View? = null
     private var barParams: WindowManager.LayoutParams? = null
 
-    /** 右端长按计时器；抬手/滑出热区都要取消。 */
-    private var longPressRunnable: Runnable? = null
-    private var pressedInHotspot = false
-    private var longPressFired = false
+    private var settingsGesture: com.family.home.ui.SettingsHoldGesture? = null
 
     /**
      * 低频巡检：家长可能在设置页改了条高、进了维护模式、或者临时隐藏了回家条，
@@ -97,7 +93,7 @@ class HomeBarService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        longPressRunnable = null
+        settingsGesture?.cancel()
         removeBar()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching { NotificationManagerCompat.from(this).cancel(NOTIF_ID) }
@@ -204,12 +200,7 @@ class HomeBarService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             dpToPx(config.barHeightDp),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            // NOT_FOCUSABLE：不抢焦点，老人按返回键、输入法都不受影响。
-            // LAYOUT_NO_LIMITS：允许铺到导航栏那一条上去，否则条会被手势条顶起来。
-            // LAYOUT_IN_SCREEN：按整块屏幕计算坐标，保证 BOTTOM 贴着屏幕底。
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM
@@ -240,79 +231,16 @@ class HomeBarService : Service() {
         val view = barView ?: return
         barView = null
         barParams = null
-        cancelLongPress()
-        pressedInHotspot = false
+        settingsGesture?.cancel()
+        settingsGesture = null
         runCatching { windowManager?.removeViewImmediate(view) }
     }
 
-    // ---------------- 手势：点=回首页，右端长按 3 秒=进 PIN 页 ----------------
-
+    // 整条返回栏：短按回首页，2.5 秒 Toast，5 秒进密码页。
     private fun bindGesture(view: View) {
-        view.setOnClickListener {
-            // 长按已经触发过就吞掉这次抬手产生的点击，避免"进 PIN 页又被打回首页"。
-            if (longPressFired) {
-                longPressFired = false
-                return@setOnClickListener
-            }
-            openHome()
-        }
-
-        // 返回 false 让 View 自己继续处理点击；这里只负责计时和判定热区。
-        view.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    longPressFired = false
-                    val screenWidth = resources.displayMetrics.widthPixels
-                    val width = v.width.takeIf { it > 0 } ?: screenWidth
-                    pressedInHotspot = e.x >= width - dpToPx(HOTSPOT_DP)
-                    if (pressedInHotspot) {
-                        // 给家属一点可见反馈，不然"按住 3 秒"完全没动静，会以为坏了
-                        setBarLabel(getString(R.string.bar_hold_hint))
-                        scheduleLongPress()
-                    }
-                    false
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    // 手指滑出右端热区就放弃，避免想点回首页却被判成长按。
-                    if (pressedInHotspot) {
-                        val width = v.width
-                        if (width > 0 && e.x < width - dpToPx(HOTSPOT_DP)) {
-                            pressedInHotspot = false
-                            cancelLongPress()
-                        }
-                    }
-                    false
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    cancelLongPress()
-                    pressedInHotspot = false
-                    setBarLabel(getString(R.string.home_bar))
-                    false
-                }
-
-                else -> false
-            }
-        }
+        settingsGesture?.cancel()
+        settingsGesture = com.family.home.ui.SettingsHoldGesture(view, { openHome() }, { openPin() })
     }
-
-    private fun scheduleLongPress() {
-        cancelLongPress()
-        val runnable = Runnable {
-            longPressRunnable = null
-            longPressFired = true
-            openPin()
-        }
-        longPressRunnable = runnable
-        handler.postDelayed(runnable, LONG_PRESS_MS)
-    }
-
-    private fun cancelLongPress() {
-        longPressRunnable?.let { handler.removeCallbacks(it) }
-        longPressRunnable = null
-    }
-
     // ---------------- 跳转 ----------------
 
     private fun openHome() {
@@ -340,16 +268,10 @@ class HomeBarService : Service() {
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()
 
-    private fun setBarLabel(text: String) {
-        runCatching { barView?.findViewById<TextView>(R.id.barLabel)?.text = text }
-    }
-
     companion object {
         private const val CHANNEL_ID = "home_bar_channel"
         private const val NOTIF_ID = 2001
-        private const val LONG_PRESS_MS = 3_000L
         private const val TICK_MS = 2_000L
-        private const val HOTSPOT_DP = 72
 
         // 文案统一在 res/values/strings.xml（bar_channel_* / bar_notif_* / home_bar），
         // 这里不再保留 Kotlin 常量：integrator 已合并，避免两份中文各改各的。

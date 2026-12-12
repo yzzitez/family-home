@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.MotionEvent
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -30,6 +29,9 @@ class HomeActivity : AppCompatActivity() {
     private var pendingAt = 0L
     private val confirmWindow = 3_000L
 
+    private var settingsGesture: com.family.home.ui.SettingsHoldGesture? = null
+    private var loadedWallpaper: String? = null
+    private var wallpaperBitmap: android.graphics.Bitmap? = null
     private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,15 +48,16 @@ class HomeActivity : AppCompatActivity() {
             v.setOnClickListener { onTileClick(i) }
         }
 
-        bindSettingsHotspot(findViewById(R.id.settingsHotspot))
-        // 看得见的家属入口：单击直接进密码页（隐形长按热区对家属太难找）
-        findViewById<View>(R.id.familyEntry).setOnClickListener { openSettings() }
+        settingsGesture = com.family.home.ui.SettingsHoldGesture(
+            findViewById(R.id.homeBar), { clearPending() }, { openSettings() }
+        )
         startHomeBar()
     }
 
     override fun onResume() {
         super.onResume()
         bind()
+        bindWallpaper()
         clearPending()
     }
 
@@ -74,6 +77,20 @@ class HomeActivity : AppCompatActivity() {
             v.setIcon(if (t.kind == Tile.Kind.APP) loadIcon(t.pkg) else null)
             v.setTag(R.id.tile0, t.id)
         }
+    }
+
+    private fun bindWallpaper() {
+        val file = config.wallpaperPath.takeIf { it.isNotEmpty() }?.let { File(it) }
+        val key = file?.let { "${it.absolutePath}:${it.lastModified()}:${it.length()}" } ?: ""
+        if (loadedWallpaper == key) return
+        loadedWallpaper = key
+        val image = findViewById<android.widget.ImageView>(R.id.homeWallpaper)
+        val bitmap = file?.takeIf { it.exists() }?.let {
+            runCatching { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }.getOrNull()
+        }
+        image.setImageBitmap(bitmap)
+        // 不手动 recycle 仍可能被渲染线程引用的旧图片，交给 GC 回收。
+        wallpaperBitmap = bitmap
     }
 
     private fun loadBitmap(path: String): android.graphics.Bitmap? =
@@ -168,29 +185,15 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
-    // ---- 设置页入口：长按右下角 3 秒 ----
+    override fun onPause() {
+        settingsGesture?.cancel()
+        super.onPause()
+    }
 
-    private fun bindSettingsHotspot(hotspot: View) {
-        val holdMs = 3_000L
-        var runnable: Runnable? = null
-        hotspot.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.isPressed = true
-                    runnable = Runnable { openSettings() }
-                    // 不用 !!：可空类型在这里本来就允许为空，交给 ?. 一层挡掉即可
-                    runnable?.let { handler.postDelayed(it, holdMs) }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    runnable?.let { handler.removeCallbacks(it) }
-                    runnable = null
-                    true
-                }
-                else -> false
-            }
-        }
+    override fun onDestroy() {
+        settingsGesture?.cancel()
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun openSettings() {

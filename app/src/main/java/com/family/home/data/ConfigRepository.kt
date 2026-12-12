@@ -32,6 +32,11 @@ class ConfigRepository private constructor(private val app: Context) {
         get() = sp.getInt(KEY_BAR_H, 56)
         set(value) = sp.edit { putInt(KEY_BAR_H, value) }
 
+    /** 空字符串表示首页使用默认背景；自定义图片保存在应用私有目录。 */
+    var wallpaperPath: String
+        get() = sp.getString(KEY_WALLPAPER, "") ?: ""
+        set(value) = sp.edit { putString(KEY_WALLPAPER, value) }
+
     var maintainUntil: Long
         get() = sp.getLong(KEY_MAINTAIN, 0L)
         set(value) = sp.edit { putLong(KEY_MAINTAIN, value) }
@@ -85,6 +90,7 @@ class ConfigRepository private constructor(private val app: Context) {
         private const val KEY_PIN = "pin"
         private const val KEY_WX_ON = "wx_on"
         private const val KEY_BAR_H = "bar_h"
+        private const val KEY_WALLPAPER = "wallpaper_path"
         private const val KEY_MAINTAIN = "maintain"
         private const val KEY_BAR_HIDE = "bar_hide"
         private const val KEY_LAST_CALL = "last_call"

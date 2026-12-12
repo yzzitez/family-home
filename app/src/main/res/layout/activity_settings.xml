@@ -70,6 +70,22 @@
             android:layout_marginTop="8dp"
             android:orientation="vertical" />
 
+        <Button
+            android:id="@+id/wallpaperChooseBtn"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="24dp"
+            android:text="@string/wallpaper_choose"
+            android:textSize="17sp" />
+
+        <Button
+            android:id="@+id/wallpaperResetBtn"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:text="@string/wallpaper_reset"
+            android:textSize="17sp" />
+
         <!-- ============ 维护 ============ -->
         <TextView
             android:layout_width="match_parent"

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.system.Os
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
@@ -30,6 +31,8 @@ import com.family.home.voice.Speaker
 import com.family.home.voice.VoiceRecorder
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
  * 家属设置：家人 / 应用 / 维护 / 诊断 四段，一屏滚动到底。
@@ -48,6 +51,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private val recorder = VoiceRecorder()
     private val handler = Handler(Looper.getMainLooper())
+    private val wallpaperExecutor = Executors.newSingleThreadExecutor()
+    private val wallpaperLock = Any()
+    @Volatile private var wallpaperActive = true
+    private var wallpaperTask: Future<*>? = null
 
     /** 等系统结果回来时，要知道结果属于哪个格子。 */
     private var pendingTileId: String? = null
@@ -74,6 +81,8 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.restoreLauncherBtn).setOnClickListener { restoreLauncher() }
         findViewById<Button>(R.id.exportBtn).setOnClickListener { startExport() }
         findViewById<Button>(R.id.importBtn).setOnClickListener { startImport() }
+        findViewById<Button>(R.id.wallpaperChooseBtn).setOnClickListener { pickWallpaper() }
+        findViewById<Button>(R.id.wallpaperResetBtn).setOnClickListener { changeWallpaper(null) }
 
         rebuildLists()
         bindDiag()
@@ -86,6 +95,9 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        synchronized(wallpaperLock) { wallpaperActive = false }
+        wallpaperTask?.cancel(true)
+        wallpaperExecutor.shutdownNow()
         handler.removeCallbacksAndMessages(null)
         if (recording) {
             // 离开页面时不保留半截录音，避免下次误播
@@ -202,6 +214,86 @@ class SettingsActivity : AppCompatActivity() {
         toast(R.string.settings_deleted)
     }
 
+    // ==================== 首页壁纸 ====================
+
+    private fun pickWallpaper() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        if (!startForResultQuietly(intent, RC_WALLPAPER)) toast(R.string.wallpaper_failed)
+    }
+
+    /** null 表示恢复默认；串行执行，处理中禁止重复选择/重置。 */
+    private fun changeWallpaper(uri: Uri?) {
+        if (!wallpaperActive || wallpaperTask?.isDone == false) return
+        setWallpaperButtonsEnabled(false)
+        wallpaperTask = wallpaperExecutor.submit {
+            val ok = if (uri == null) {
+                runCatching {
+                    synchronized(wallpaperLock) {
+                        check(wallpaperActive && !Thread.currentThread().isInterrupted)
+                        config.wallpaperPath = ""
+                        // 默认背景已生效，遗留文件删除失败也不影响后续使用。
+                        File(filesDir, "wallpaper.jpg").delete()
+                    }
+                    true
+                }.getOrDefault(false)
+            } else {
+                saveWallpaper(uri)
+            }
+            handler.post {
+                if (wallpaperActive && !isFinishing && !isDestroyed) {
+                    setWallpaperButtonsEnabled(true)
+                    toast(when {
+                        !ok -> R.string.wallpaper_failed
+                        uri == null -> R.string.wallpaper_reset_done
+                        else -> R.string.wallpaper_saved
+                    })
+                }
+            }
+        }
+    }
+
+    private fun setWallpaperButtonsEnabled(enabled: Boolean) {
+        findViewById<Button>(R.id.wallpaperChooseBtn).isEnabled = enabled
+        findViewById<Button>(R.id.wallpaperResetBtn).isEnabled = enabled
+    }
+
+    private fun saveWallpaper(uri: Uri): Boolean {
+        var bitmap: Bitmap? = null
+        var temporary: File? = null
+        return try {
+            check(wallpaperActive && !Thread.currentThread().isInterrupted)
+            val decoded = decodeSampled(uri, WALLPAPER_MAX_DIM) ?: return false
+            bitmap = decoded
+            check(wallpaperActive && !Thread.currentThread().isInterrupted)
+            val staged = File.createTempFile("wallpaper_", ".tmp", filesDir)
+            temporary = staged
+            FileOutputStream(staged).use { output ->
+                check(decoded.compress(Bitmap.CompressFormat.JPEG, 90, output))
+                output.flush()
+                output.fd.sync()
+            }
+            check(staged.length() > 0L)
+            synchronized(wallpaperLock) {
+                check(wallpaperActive && !Thread.currentThread().isInterrupted)
+                val target = File(filesDir, "wallpaper.jpg")
+                // 同一私有目录内 POSIX rename 原子替换；失败时保留原文件。
+                Os.rename(staged.absolutePath, target.absolutePath)
+                config.wallpaperPath = target.absolutePath
+            }
+            true
+        } catch (_: Exception) {
+            false
+        } catch (_: OutOfMemoryError) {
+            false
+        } finally {
+            bitmap?.recycle()
+            temporary?.delete()
+        }
+    }
+
     // ==================== 照片 ====================
 
     private fun pickPhoto(tileId: String) {
@@ -277,11 +369,12 @@ class SettingsActivity : AppCompatActivity() {
         }
     }.getOrNull()
 
-    /** 返回 2 的幂采样率；尺寸读不出来（0 或负数）时返回 0 表示放弃。 */
+    /** 按最长边返回 2 的幂采样率，极长图也限制解码内存；无效尺寸返回 0。 */
     private fun sampleSize(w: Int, h: Int, maxDim: Int): Int {
-        if (w <= 0 || h <= 0) return 0
+        if (w <= 0 || h <= 0 || maxDim <= 0) return 0
         var sample = 1
-        while (w / (sample * 2) >= maxDim && h / (sample * 2) >= maxDim) sample *= 2
+        val longest = maxOf(w, h).toLong()
+        while (longest > maxDim.toLong() * sample) sample *= 2
         return sample
     }
 
@@ -501,6 +594,10 @@ class SettingsActivity : AppCompatActivity() {
                 captureFile = null
                 pendingTileId = null
             }
+            RC_WALLPAPER -> if (resultCode == Activity.RESULT_OK) {
+                val uri = data?.data
+                if (uri != null) changeWallpaper(uri) else toast(R.string.wallpaper_failed)
+            }
             RC_EXPORT -> if (resultCode == Activity.RESULT_OK) writeExport(data?.data)
             RC_IMPORT -> if (resultCode == Activity.RESULT_OK) readImport(data?.data)
         }
@@ -524,6 +621,8 @@ class SettingsActivity : AppCompatActivity() {
         private const val RC_EXPORT = 103
         private const val RC_IMPORT = 104
         private const val RC_MIC = 105
+        private const val RC_WALLPAPER = 106
+        private const val WALLPAPER_MAX_DIM = 2048
         private const val WECHAT_PKG = "com.tencent.mm"
 
         /** 头像最多存 720px：老人桌面格子是 120dp，再大纯属浪费内存。 */

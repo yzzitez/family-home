@@ -1,9 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg"
-    android:orientation="vertical">
+    android:background="@color/bg">
+
+    <ImageView
+        android:id="@+id/homeWallpaper"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no"
+        android:contentDescription="@null" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -91,23 +103,6 @@
             android:textSize="24sp"
             android:textStyle="bold" />
 
-        <View
-            android:id="@+id/settingsHotspot"
-            android:layout_width="72dp"
-            android:layout_height="match_parent"
-            android:background="#08000000" />
-
-        <!-- 家属入口：看得见的小字，老人不会去点，家属一点就进密码页
-             （之前只有隐形长按热区，家属根本找不到，等于没有入口） -->
-        <TextView
-            android:id="@+id/familyEntry"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:paddingStart="14dp"
-            android:paddingEnd="18dp"
-            android:text="@string/family_entry"
-            android:textColor="#99FFFFFF"
-            android:textSize="16sp" />
     </LinearLayout>
-</LinearLayout>
+    </LinearLayout>
+</FrameLayout>
