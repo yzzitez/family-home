@@ -328,7 +328,14 @@ class HomeBarService : Service() {
         val i = Intent(this, PinActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { startActivity(i) }
+        // 静默吞异常等于"按了没反应"，宁可弹一句错，也别让家属猜。
+        runCatching { startActivity(i) }.onFailure { e ->
+            android.widget.Toast.makeText(
+                this,
+                getString(R.string.open_settings_failed, e.javaClass.simpleName + ": " + e.message),
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()

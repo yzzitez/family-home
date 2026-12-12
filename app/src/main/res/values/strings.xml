@@ -3,6 +3,8 @@
     <string name="app_name">家庭桌面</string>
     <string name="home_bar">回首页</string>
     <string name="bar_hold_hint">继续按住…</string>
+    <string name="family_entry">家属</string>
+    <string name="open_settings_failed">打不开设置页：%1$s</string>
     <string name="settings_title">家属设置</string>
     <string name="settings_section_family">家人</string>
     <string name="settings_section_apps">应用</string>

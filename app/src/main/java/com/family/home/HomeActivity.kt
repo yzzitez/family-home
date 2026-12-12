@@ -47,6 +47,8 @@ class HomeActivity : AppCompatActivity() {
         }
 
         bindSettingsHotspot(findViewById(R.id.settingsHotspot))
+        // 看得见的家属入口：单击直接进密码页（隐形长按热区对家属太难找）
+        findViewById<View>(R.id.familyEntry).setOnClickListener { openSettings() }
         startHomeBar()
     }
 
@@ -193,7 +195,15 @@ class HomeActivity : AppCompatActivity() {
 
     private fun openSettings() {
         clearPending()
-        startActivity(Intent(this, PinActivity::class.java))
+        // 这里以前是裸 startActivity：主题/权限有问题时直接闪退，家属只会看到"点了没反应"。
+        runCatching { startActivity(Intent(this, PinActivity::class.java)) }
+            .onFailure { e ->
+                Toast.makeText(
+                    this,
+                    getString(R.string.open_settings_failed, e.javaClass.simpleName + ": " + e.message),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
     }
 
     private fun startHomeBar() {
