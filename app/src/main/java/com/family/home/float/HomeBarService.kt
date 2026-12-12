@@ -265,7 +265,11 @@ class HomeBarService : Service() {
                     val screenWidth = resources.displayMetrics.widthPixels
                     val width = v.width.takeIf { it > 0 } ?: screenWidth
                     pressedInHotspot = e.x >= width - dpToPx(HOTSPOT_DP)
-                    if (pressedInHotspot) scheduleLongPress()
+                    if (pressedInHotspot) {
+                        // 给家属一点可见反馈，不然"按住 3 秒"完全没动静，会以为坏了
+                        setBarLabel(getString(R.string.bar_hold_hint))
+                        scheduleLongPress()
+                    }
                     false
                 }
 
@@ -284,6 +288,7 @@ class HomeBarService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     cancelLongPress()
                     pressedInHotspot = false
+                    setBarLabel(getString(R.string.home_bar))
                     false
                 }
 
@@ -327,6 +332,10 @@ class HomeBarService : Service() {
     }
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()
+
+    private fun setBarLabel(text: String) {
+        runCatching { barView?.findViewById<TextView>(R.id.barLabel)?.text = text }
+    }
 
     companion object {
         private const val CHANNEL_ID = "home_bar_channel"
