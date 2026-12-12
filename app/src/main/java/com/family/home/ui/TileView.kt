@@ -30,7 +30,7 @@ class TileView @JvmOverloads constructor(
     private var photo: Bitmap? = null
     private var icon: Bitmap? = null
 
-    var selected: Boolean = false
+    var highlighted: Boolean = false
         set(v) {
             if (field == v) return
             field = v
@@ -132,7 +132,7 @@ class TileView @JvmOverloads constructor(
         }
 
         // 高亮
-        if (selected) {
+        if (highlighted) {
             glowPaint.strokeWidth = dp(14f)
             glowPaint.color = Color.WHITE
             glowPaint.alpha = (70 * breath).toInt()

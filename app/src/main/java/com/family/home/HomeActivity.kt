@@ -107,7 +107,7 @@ class HomeActivity : AppCompatActivity() {
         clearPending()
         pendingIndex = index
         pendingAt = now
-        tiles.getOrNull(index)?.selected = true
+        tiles.getOrNull(index)?.highlighted = true
 
         val t = data.getOrNull(index) ?: return
         val voice = t.voicePath?.let { File(it) }?.takeIf { it.exists() }
@@ -123,7 +123,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun clearPending() {
         pendingIndex = -1
-        tiles.forEach { it.selected = false }
+        tiles.forEach { it.highlighted = false }
         handler.removeCallbacksAndMessages(null)
     }
 
