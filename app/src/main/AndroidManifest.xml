@@ -52,7 +52,7 @@
             android:name=".PinActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.AppCompat.Dialog.NoActionBar" />
+            android:theme="@style/Theme.FamilyHome.Pin" />
 
         <activity
             android:name=".GalleryActivity"
