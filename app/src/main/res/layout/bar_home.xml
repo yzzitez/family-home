@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  底部常驻回家条，左右两块：
-    左块「返回」  → 短按执行系统返回（导航键被隐藏后，老人唯一能退出一层的入口）
-    右块「回首页」→ 短按回桌面
-  任意一块按住 2.5 秒提示，满 5 秒进 PIN 页。
+  底部常驻回家条。整条短按回首页，按住 2.5 秒提示，满 5 秒进入 PIN 页。
   贴在 WindowManager 的 TYPE_APPLICATION_OVERLAY 里，宽高由 Service 按 ConfigRepository.barHeightDp 给定。
-  两块文案都在运行时由 HomeBarService 用 strings.xml 填，layout 里不写 android:text，避免两份中文。
+  文案（@string/home_bar）在运行时由 HomeBarService 填进 barLabel，layout 里不写 android:text，
+  避免和 strings.xml 出现两份中文。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -15,65 +13,28 @@
     android:background="@drawable/bar_bg">
 
     <LinearLayout
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="match_parent"
+        android:layout_gravity="center"
+        android:gravity="center"
         android:orientation="horizontal">
 
-        <LinearLayout
-            android:id="@+id/barBack"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:clickable="true"
-            android:focusable="false"
-            android:gravity="center"
-            android:orientation="horizontal">
+        <ImageView
+            android:id="@+id/barIcon"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_home" />
 
-            <ImageView
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:contentDescription="@string/bar_back"
-                android:src="@drawable/ic_back" />
-
-            <TextView
-                android:id="@+id/barBackLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:textColor="@color/white"
-                android:textSize="24sp"
-                android:textStyle="bold"
-                tools:text="返回" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/barHome"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:clickable="true"
-            android:focusable="false"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <ImageView
-                android:id="@+id/barIcon"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_home" />
-
-            <TextView
-                android:id="@+id/barLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:includeFontPadding="false"
-                android:textColor="@color/white"
-                android:textSize="24sp"
-                android:textStyle="bold"
-                tools:text="回首页" />
-        </LinearLayout>
+        <TextView
+            android:id="@+id/barLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:includeFontPadding="false"
+            android:textColor="@color/white"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            tools:text="回首页" />
     </LinearLayout>
 </FrameLayout>

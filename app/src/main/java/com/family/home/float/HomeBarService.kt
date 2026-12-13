@@ -18,16 +18,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import com.family.home.HomeActivity
 import com.family.home.PinActivity
 import com.family.home.R
-import com.family.home.access.GuardService
 import com.family.home.data.ConfigRepository
-import com.family.home.ui.SettingsHoldGesture
 import kotlin.math.roundToInt
 
 /**
@@ -50,8 +47,7 @@ class HomeBarService : Service() {
     private var barView: View? = null
     private var barParams: WindowManager.LayoutParams? = null
 
-    /** 条上两块（左「返回」右「回首页」）各挂一个手势监听，统一在这里回收。 */
-    private val gestures = ArrayList<SettingsHoldGesture>()
+    private var settingsGesture: com.family.home.ui.SettingsHoldGesture? = null
 
     /**
      * 低频巡检：家长可能在设置页改了条高、进了维护模式、或者临时隐藏了回家条，
@@ -97,7 +93,7 @@ class HomeBarService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        cancelGestures()
+        settingsGesture?.cancel()
         removeBar()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching { NotificationManagerCompat.from(this).cancel(NOTIF_ID) }
@@ -223,9 +219,9 @@ class HomeBarService : Service() {
         barView = view
         barParams = params
 
-        // 文案统一在 res/values/strings.xml，layout 里不写死，避免两份中文各改各的。
-        view.findViewById<TextView>(R.id.barLabel)?.text = getString(R.string.home_bar)
-        view.findViewById<TextView>(R.id.barBackLabel)?.text = getString(R.string.bar_back)
+        // 文案不走 strings.xml（那个文件归 settings-ui 独占），先放 Kotlin 常量，integrator 阶段合并。
+        val label: TextView? = view.findViewById(R.id.barLabel)
+        label?.text = getString(R.string.home_bar)
 
         bindGesture(view)
         return true
@@ -235,43 +231,15 @@ class HomeBarService : Service() {
         val view = barView ?: return
         barView = null
         barParams = null
-        cancelGestures()
+        settingsGesture?.cancel()
+        settingsGesture = null
         runCatching { windowManager?.removeViewImmediate(view) }
     }
 
-    private fun cancelGestures() {
-        gestures.forEach { it.cancel() }
-        gestures.clear()
-    }
-
-    // 左块短按返回、右块短按回首页；两块按住 2.5 秒提示，5 秒进密码页。
+    // 整条返回栏：短按回首页，2.5 秒 Toast，5 秒进密码页。
     private fun bindGesture(view: View) {
-        cancelGestures()
-        view.findViewById<View>(R.id.barBack)?.let { back ->
-            gestures.add(SettingsHoldGesture(back, { globalBack() }, { openPin() }))
-        }
-        view.findViewById<View>(R.id.barHome)?.let { home ->
-            gestures.add(SettingsHoldGesture(home, { openHome() }, { openPin() }))
-        }
-    }
-
-    /**
-     * 执行一次系统返回。
-     * 正常路径走无障碍的全局返回；无障碍被关掉时退到 root 的 input 按键，
-     * 因为导航键已经隐藏，这个按钮是老人唯一的退出口，不能静默失败。
-     */
-    private fun globalBack() {
-        if (GuardService.globalBack()) return
-        val ok = runCatching {
-            Runtime.getRuntime().exec(arrayOf("sh", "-c", "su -c 'input keyevent 4'")).waitFor() == 0
-        }.getOrDefault(false)
-        if (!ok) {
-            Toast.makeText(
-                this,
-                getString(R.string.bar_back_failed),
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        settingsGesture?.cancel()
+        settingsGesture = com.family.home.ui.SettingsHoldGesture(view, { openHome() }, { openPin() })
     }
     // ---------------- 跳转 ----------------
 

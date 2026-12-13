@@ -29,7 +29,7 @@ import com.family.home.data.ConfigRepository
  */
 class GuardService : AccessibilityService() {
 
-    companion object {
+    private companion object {
         const val SYS_UI = "com.android.systemui"
 
         // 微信来电页的按钮文案，同 WeChatCallService：必须与微信 UI 原样匹配，不能进 strings.xml
@@ -55,19 +55,6 @@ class GuardService : AccessibilityService() {
             "NotificationShade", "NotificationPanel", "ShadeWindowView", "StatusBar"
         )
         val RECENTS_HINTS = arrayOf("Recents", "RecentTasks", "Overview")
-
-        /** 当前活着的实例：回家条点「返回」时要借它发全局返回；无障碍没开时是 null。 */
-        @Volatile
-        private var live: GuardService? = null
-
-        /**
-         * 外部（回家条）请求一次系统返回。
-         * 返回 false 表示无障碍服务没连上，调用方自己去走 root 兜底。
-         */
-        fun globalBack(): Boolean {
-            val svc = live ?: return false
-            return runCatching { svc.performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)
-        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -83,7 +70,6 @@ class GuardService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        live = this
         // 服务重开时上个绿块肯定已经不在了，清掉引用防脏状态
         overlay = null
         callUiMiss = 0
@@ -134,7 +120,6 @@ class GuardService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (live === this) live = null
         hideOverlay()
         main.removeCallbacks(hideRunnable)
         super.onDestroy()
