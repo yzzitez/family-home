@@ -34,6 +34,7 @@ class HomeActivity : AppCompatActivity() {
     private val confirmWindow = 3_000L
 
     private var settingsGesture: com.family.home.ui.SettingsHoldGesture? = null
+    private var hintAt = 0L
     private var loadedWallpaper: String? = null
     private var wallpaperBitmap: android.graphics.Bitmap? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -41,7 +42,7 @@ class HomeActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_home)
-        applyImmersive()
+        refreshImmersive()
 
         config = ConfigRepository.get(this)
         Speaker.init(this)
@@ -69,7 +70,43 @@ class HomeActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // 从别的页面或弹窗回来后，状态栏/导航键可能被系统重新显示，这里再藏一次。
-        if (hasFocus) applyImmersive()
+        if (hasFocus) refreshImmersive()
+    }
+
+    /**
+     * 只有把自己设成「默认桌面」时才全屏。
+     * 不是默认桌面时把系统栏放回来并提示一句——否则老人会在别人的桌面上看到半截界面，
+     * 却不知道是什么原因。
+     */
+    private fun refreshImmersive() {
+        if (isDefaultLauncher()) {
+            applyImmersive()
+            return
+        }
+        showSystemBars()
+        val now = SystemClock.uptimeMillis()
+        if (now - hintAt > HINT_GAP_MS) {
+            hintAt = now
+            Toast.makeText(this, getString(R.string.home_not_default), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** 当前默认桌面是不是自己。resolveActivity + MATCH_DEFAULT_ONLY 拿到的就是系统真正会启动的那个。 */
+    private fun isDefaultLauncher(): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val resolved = packageManager.resolveActivity(
+            intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+        )
+        resolved?.activityInfo?.packageName == packageName
+    }.getOrDefault(false)
+
+    private fun showSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.show(WindowInsets.Type.systemBars())
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
     }
 
     /**
@@ -254,5 +291,10 @@ class HomeActivity : AppCompatActivity() {
     override fun onBackPressed() {
         // 首页上按返回什么也不做，避免老人退出到系统桌面
         clearPending()
+    }
+
+    private companion object {
+        /** 「请设为默认桌面」这句提示的重复间隔，避免每次回首页都弹一遍。 */
+        const val HINT_GAP_MS = 10_000L
     }
 }
