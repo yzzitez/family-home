@@ -8,7 +8,7 @@ import android.view.ViewConfiguration
 import android.widget.Toast
 import com.family.home.R
 
-/** 首页和悬浮条共用计时，避免两个入口的行为不同。 */
+/** 悬浮条：短按回首页，长按进入家属设置。 */
 class SettingsHoldGesture(
     private val view: View,
     private val onTap: () -> Unit,
@@ -20,9 +20,11 @@ class SettingsHoldGesture(
     private var downY = 0f
     private var tracking = false
     private var fired = false
+    private var hinted = false
     private var hint: Toast? = null
     private val hintTask = Runnable {
         if (tracking) {
+            hinted = true
             hint = Toast.makeText(view.context, R.string.bar_hold_hint, Toast.LENGTH_SHORT)
             hint?.show()
         }
@@ -47,6 +49,7 @@ class SettingsHoldGesture(
                 cancel()
                 tracking = true
                 fired = false
+                hinted = false
                 downX = event.x
                 downY = event.y
                 v.isPressed = true
@@ -58,7 +61,7 @@ class SettingsHoldGesture(
                     kotlin.math.abs(event.y - downY) > slop) cancel()
             }
             MotionEvent.ACTION_UP -> {
-                val tap = tracking && !fired
+                val tap = tracking && !fired && !hinted
                 cancel()
                 if (tap) v.performClick()
             }

@@ -6,11 +6,15 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Shader
 import android.animation.ValueAnimator
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.View
+import androidx.core.graphics.ColorUtils
+import com.family.home.data.Tile
 
 /**
  * 一个色块。三种内容：圆形真人照片 / 应用图标 / 相册占位。
@@ -22,10 +26,18 @@ class TileView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     var label: String = ""
-        set(v) { field = v; invalidate() }
+        set(v) {
+            field = v
+            contentDescription = v
+            labelLayout = null
+            invalidate()
+        }
 
     var bgColor: Int = 0xFF2E7D32.toInt()
         set(v) { field = v; invalidate() }
+
+    var kind: Tile.Kind = Tile.Kind.PERSON
+        set(value) { field = value; invalidate() }
 
     private var photo: Bitmap? = null
     private var icon: Bitmap? = null
@@ -44,12 +56,12 @@ class TileView @JvmOverloads constructor(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
-    private val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var labelLayout: StaticLayout? = null
+    private val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val rect = RectF()
 
     fun setPhoto(bmp: Bitmap?) {
@@ -63,7 +75,7 @@ class TileView @JvmOverloads constructor(
     }
 
     private fun validate() {
-        if (photo != null || icon != null) invalidate()
+        invalidate()
     }
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
@@ -93,6 +105,11 @@ class TileView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        labelLayout = null
+    }
+
     override fun onDraw(canvas: Canvas) {
         val r = dp(24f)
         rect.set(dp(6f), dp(6f), width - dp(6f), height - dp(6f))
@@ -101,10 +118,24 @@ class TileView @JvmOverloads constructor(
         fillPaint.color = bgColor
         canvas.drawRoundRect(rect, r, r, fillPaint)
 
-        // 内容：图片直径取较窄边的一半
+        // 浅色块用黑字、深色块用白字，照片和文字不依赖单一颜色辨认。
+        val foreground = if (ColorUtils.calculateLuminance(bgColor) > 0.179) Color.BLACK else Color.WHITE
+        textPaint.color = foreground
+        textPaint.textSize = minOf(30f * resources.displayMetrics.scaledDensity, rect.height() * 0.23f)
+        val labelWidth = (rect.width() - dp(24f)).toInt().coerceAtLeast(1)
+        val text = labelLayout ?: StaticLayout.Builder.obtain(label, 0, label.length, textPaint, labelWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build().also { labelLayout = it }
+
+        // 文字最多两行，头像使用剩余空间，放大系统字体时也不互相覆盖。
         val cx = width / 2f
-        val imgD = minOf(width, height) * 0.46f
-        val cy = height * 0.44f
+        val imgD = minOf(rect.width() * 0.60f, rect.height() - text.height - dp(40f)).coerceAtLeast(0f)
+        val blockHeight = imgD + dp(14f) + text.height
+        val top = rect.top + ((rect.height() - blockHeight) / 2f).coerceAtLeast(dp(8f))
+        val cy = top + imgD / 2f
         val target = photo ?: icon
         if (target != null) {
             canvas.save()
@@ -123,12 +154,16 @@ class TileView @JvmOverloads constructor(
                 canvas.drawBitmap(target, src, dst, imgPaint)
             }
             canvas.restore()
+        } else if (imgD > 0f) {
+            drawPlaceholder(canvas, cx, cy, imgD, foreground)
         }
 
-        // 称呼（小字，给家属看）
+        // 大字完整显示两行；超长名称省略，辅助朗读仍保留完整称呼。
         if (label.isNotEmpty()) {
-            textPaint.textSize = dp(20f)
-            canvas.drawText(label, cx, height * 0.44f + imgD / 2f + dp(34f), textPaint)
+            canvas.save()
+            canvas.translate(cx - labelWidth / 2f, top + imgD + dp(14f))
+            text.draw(canvas)
+            canvas.restore()
         }
 
         // 高亮
@@ -139,8 +174,35 @@ class TileView @JvmOverloads constructor(
             canvas.drawRoundRect(rect, r, r, glowPaint)
 
             strokePaint.strokeWidth = dp(6f)
-            strokePaint.color = Color.WHITE
+            strokePaint.color = foreground
             canvas.drawRoundRect(rect, r, r, strokePaint)
+        }
+    }
+
+    private fun drawPlaceholder(canvas: Canvas, centerX: Float, centerY: Float, diameter: Float, foreground: Int) {
+        val radius = diameter / 2f
+        fillPaint.color = foreground
+        fillPaint.alpha = 28
+        canvas.drawCircle(centerX, centerY, radius, fillPaint)
+        fillPaint.alpha = 255
+        fillPaint.color = foreground
+        if (kind == Tile.Kind.PERSON) {
+            canvas.drawCircle(centerX, centerY - radius * 0.30f, radius * 0.25f, fillPaint)
+            canvas.drawRoundRect(centerX - radius * 0.48f, centerY + radius * 0.08f,
+                centerX + radius * 0.48f, centerY + radius * 0.62f, radius * 0.22f, radius * 0.22f, fillPaint)
+        } else {
+            strokePaint.color = foreground
+            strokePaint.strokeWidth = dp(3f)
+            canvas.drawRoundRect(centerX - radius * 0.58f, centerY - radius * 0.45f,
+                centerX + radius * 0.58f, centerY + radius * 0.45f, dp(7f), dp(7f), strokePaint)
+            canvas.drawCircle(centerX + radius * 0.25f, centerY - radius * 0.16f, radius * 0.10f, fillPaint)
+            val mountain = android.graphics.Path().apply {
+                moveTo(centerX - radius * 0.48f, centerY + radius * 0.34f)
+                lineTo(centerX - radius * 0.10f, centerY - radius * 0.08f)
+                lineTo(centerX + radius * 0.34f, centerY + radius * 0.34f)
+                close()
+            }
+            canvas.drawPath(mountain, fillPaint)
         }
     }
 }

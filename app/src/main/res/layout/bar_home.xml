@@ -6,6 +6,7 @@
   避免和 strings.xml 出现两份中文。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/barRoot"
     android:layout_width="match_parent"
@@ -13,27 +14,36 @@
     android:background="@drawable/bar_bg">
 
     <LinearLayout
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_gravity="center"
         android:gravity="center"
+        android:paddingHorizontal="16dp"
         android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/barIcon"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:contentDescription="@null"
+            android:tint="@color/bar_text"
             android:src="@drawable/ic_home" />
 
-        <TextView
+        <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/barLabel"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:layout_marginStart="12dp"
+            android:gravity="center"
             android:includeFontPadding="false"
-            android:textColor="@color/white"
-            android:textSize="24sp"
+            android:textColor="@color/bar_text"
+            android:textSize="30sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            app:autoSizeTextType="uniform"
+            app:autoSizeMinTextSize="18sp"
+            app:autoSizeMaxTextSize="30sp"
+            app:autoSizeStepGranularity="1sp"
             android:textStyle="bold"
             tools:text="回首页" />
     </LinearLayout>

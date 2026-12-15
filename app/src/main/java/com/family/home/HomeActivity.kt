@@ -18,6 +18,7 @@ import com.family.home.data.Tile
 import com.family.home.ui.TileView
 import com.family.home.voice.Speaker
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * 唯一的首页。3 行 × 2 列，永不滚动。
@@ -33,7 +34,6 @@ class HomeActivity : AppCompatActivity() {
     private var pendingAt = 0L
     private val confirmWindow = 3_000L
 
-    private var settingsGesture: com.family.home.ui.SettingsHoldGesture? = null
     private var hintAt = 0L
     private var loadedWallpaper: String? = null
     private var wallpaperBitmap: android.graphics.Bitmap? = null
@@ -54,17 +54,22 @@ class HomeActivity : AppCompatActivity() {
             v.setOnClickListener { onTileClick(i) }
         }
 
-        settingsGesture = com.family.home.ui.SettingsHoldGesture(
-            findViewById(R.id.homeBar), { clearPending() }, { openSettings() }
-        )
         startHomeBar()
     }
 
     override fun onResume() {
         super.onResume()
+        reserveHomeBarSpace()
         bind()
         bindWallpaper()
         clearPending()
+    }
+
+    private fun reserveHomeBarSpace() {
+        // 首页不再画第二条按钮，只留出与悬浮条等高的空间，避免挡住最下排卡片。
+        val content = findViewById<View>(R.id.homeContent)
+        val barHeight = (config.barHeightDp * resources.displayMetrics.density).roundToInt()
+        content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, barHeight)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -146,6 +151,7 @@ class HomeActivity : AppCompatActivity() {
             v.visibility = View.VISIBLE
             v.bgColor = t.color
             v.label = t.label
+            v.kind = t.kind
             v.setPhoto(t.photoPath?.let { loadBitmap(it) })
             v.setIcon(if (t.kind == Tile.Kind.APP) loadIcon(t.pkg) else null)
             v.setTag(R.id.tile0, t.id)
@@ -258,28 +264,9 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
-    override fun onPause() {
-        settingsGesture?.cancel()
-        super.onPause()
-    }
-
     override fun onDestroy() {
-        settingsGesture?.cancel()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
-    }
-
-    private fun openSettings() {
-        clearPending()
-        // 这里以前是裸 startActivity：主题/权限有问题时直接闪退，家属只会看到"点了没反应"。
-        runCatching { startActivity(Intent(this, PinActivity::class.java)) }
-            .onFailure { e ->
-                Toast.makeText(
-                    this,
-                    getString(R.string.open_settings_failed, e.javaClass.simpleName + ": " + e.message),
-                    Toast.LENGTH_LONG
-                ).show()
-            }
     }
 
     private fun startHomeBar() {

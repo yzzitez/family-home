@@ -25,6 +25,8 @@ import com.family.home.HomeActivity
 import com.family.home.PinActivity
 import com.family.home.R
 import com.family.home.data.ConfigRepository
+import java.io.FileDescriptor
+import java.io.PrintWriter
 import kotlin.math.roundToInt
 
 /**
@@ -90,6 +92,14 @@ class HomeBarService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>?) {
+        super.dump(fd, writer, args)
+        // 只向拥有系统诊断权限的调用者报告回家条是否可用，供配套模块决定下次是否隐藏三键。
+        val safe = barView?.isAttachedToWindow == true && Settings.canDrawOverlays(this) &&
+            !config.isMaintainMode() && System.currentTimeMillis() >= config.barHiddenUntil
+        writer.println("familyhome_nav_safe=$safe")
+    }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
@@ -200,10 +210,15 @@ class HomeBarService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             dpToPx(config.barHeightDp),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            // 两个标志合用：不抢输入焦点，并让输入法盖住悬浮条，键盘收起后自动露出。
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM
+            title = "FamilyHomeReturnBar"
+            // 不随键盘缩小可用区域，避免悬浮条被顶到键盘上方挡住输入框。
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
 
         val ok = runCatching {
@@ -219,7 +234,6 @@ class HomeBarService : Service() {
         barView = view
         barParams = params
 
-        // 文案不走 strings.xml（那个文件归 settings-ui 独占），先放 Kotlin 常量，integrator 阶段合并。
         val label: TextView? = view.findViewById(R.id.barLabel)
         label?.text = getString(R.string.home_bar)
 
