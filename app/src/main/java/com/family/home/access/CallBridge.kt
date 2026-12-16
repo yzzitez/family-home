@@ -70,6 +70,8 @@ object CallBridge {
             return reject(app, R.string.call_state_fail_no_wechat)
         }
 
+        // 先建立可取消的触摸遮罩，再启动微信；失败时不隐藏回家条或继续自动点击。
+        if (!WeChatCallService.prepareDialing()) return reject(app, R.string.call_fail_shield)
         // 先写任务再启动微信：服务是被窗口事件唤醒的，顺序反过来会读到空任务
         putPending(app, name)
         config.lastNavigationAction = ""
@@ -96,6 +98,7 @@ object CallBridge {
     }
 
     private fun reject(context: Context, message: Int): Boolean {
+        WeChatCallService.releasePreparedDialing()
         clearPending(context)
         val text = context.getString(message)
         ConfigRepository.get(context).lastCallResult = text

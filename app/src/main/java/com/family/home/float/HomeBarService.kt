@@ -48,6 +48,7 @@ class HomeBarService : Service() {
     private var windowManager: WindowManager? = null
     private var barView: View? = null
     private var barParams: WindowManager.LayoutParams? = null
+    private var dialingCovered = false
 
     private var settingsGesture: com.family.home.ui.SettingsHoldGesture? = null
 
@@ -66,6 +67,7 @@ class HomeBarService : Service() {
         super.onCreate()
         config = ConfigRepository.get(this)
         windowManager = getSystemService(WindowManager::class.java)
+        activeService = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -96,12 +98,15 @@ class HomeBarService : Service() {
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>?) {
         super.dump(fd, writer, args)
         // 只向拥有系统诊断权限的调用者报告回家条是否可用，供配套模块决定下次是否隐藏三键。
-        val safe = barView?.isAttachedToWindow == true && Settings.canDrawOverlays(this) &&
+        val exitAvailable = barView?.isAttachedToWindow == true ||
+            com.family.home.access.WeChatCallService.isDialingShieldVisible()
+        val safe = exitAvailable && Settings.canDrawOverlays(this) &&
             !config.isMaintainMode() && System.currentTimeMillis() >= config.barHiddenUntil
         writer.println("familyhome_nav_safe=$safe")
     }
 
     override fun onDestroy() {
+        if (activeService === this) activeService = null
         handler.removeCallbacksAndMessages(null)
         settingsGesture?.cancel()
         removeBar()
@@ -167,6 +172,14 @@ class HomeBarService : Service() {
     // ---------------- 悬浮条 ----------------
 
     private fun applyState() {
+        if (dialingCovered && !com.family.home.access.WeChatCallService.isDialingShieldVisible()) {
+            dialingCovered = false
+        }
+        // 仅在拨号服务已成功挂上带取消按钮的遮罩后隐藏回家条。
+        if (dialingCovered) {
+            removeBar()
+            return
+        }
         // 临时隐藏（设置页可写 barHiddenUntil）：整窗移除，避免留一条吃触摸的透明带。
         if (System.currentTimeMillis() < config.barHiddenUntil) {
             removeBar()
@@ -193,6 +206,7 @@ class HomeBarService : Service() {
         val wantHeight = dpToPx(config.barHeightDp)
         if (params.height != wantHeight) {
             params.height = wantHeight
+            settingsGesture?.cancel()
             runCatching { manager.updateViewLayout(view, params) }
         }
 
@@ -285,6 +299,19 @@ class HomeBarService : Service() {
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()
 
     companion object {
+        private var activeService: HomeBarService? = null
+
+        /** 遮罩成功显示后调用true；移除遮罩前调用false，先恢复回家入口。 */
+        fun setDialingCovered(enabled: Boolean) {
+            val service = activeService ?: return
+            val update = Runnable {
+                if (activeService !== service) return@Runnable
+                service.dialingCovered = enabled
+                service.applyState()
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) update.run() else service.handler.post(update)
+        }
+
         private const val CHANNEL_ID = "home_bar_channel"
         private const val NOTIF_ID = 2001
         private const val TICK_MS = 2_000L

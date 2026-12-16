@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Rect
+import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -14,10 +15,17 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
+import android.view.View
+import android.view.LayoutInflater
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.TextView
+import com.family.home.HomeActivity
 import androidx.core.content.ContextCompat
 import com.family.home.R
 import com.family.home.data.ConfigRepository
 import com.family.home.voice.Speaker
+import com.family.home.float.HomeBarService
 
 /**
  * 微信自动拨视频的状态机。
@@ -32,6 +40,16 @@ import com.family.home.voice.Speaker
 class WeChatCallService : AccessibilityService() {
 
     companion object {
+        private var activeService: WeChatCallService? = null
+        private const val SHIELD_TITLE = "FamilyHomeDialingShield"
+
+        fun prepareDialing(): Boolean = runCatching { activeService?.prepareShield() == true }.getOrDefault(false)
+
+        fun isDialingShieldVisible(): Boolean = activeService?.shield?.isAttachedToWindow == true
+
+        fun releasePreparedDialing() {
+            activeService?.let { if (!it.running) it.removeShield() }
+        }
         var connected = false
             private set
         var busy = false
@@ -42,6 +60,7 @@ class WeChatCallService : AccessibilityService() {
         const val STEP_CALL_MENU = 3
         const val STEP_VIDEO = 4
         const val STEP_DONE = 5
+        const val STEP_VERIFY = 6
 
         /** 含返回首页和翻找联系人，40 秒是硬上限；各步骤仍有更短的超时。 */
         private const val TOTAL_MS = 40_000L
@@ -83,16 +102,28 @@ class WeChatCallService : AccessibilityService() {
     private var stableTicks = 0
     private var awayTicks = 0
     private var receiver: BroadcastReceiver? = null
+    private var shield: View? = null
+    private val shieldTimeout = Runnable {
+        if (running) fail(getString(R.string.call_fail_total_timeout, TOTAL_MS / 1000)) else {
+            CallBridge.clearPending(this)
+            ConfigRepository.get(this).lastCallResult = getString(R.string.call_fail_shield_timeout)
+            removeShield()
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
+            if (shield?.isAttachedToWindow != true) {
+                fail(getString(R.string.call_fail_shield))
+                return
+            }
             val now = SystemClock.uptimeMillis()
             if (now - startedAt > TOTAL_MS) {
                 fail(getString(R.string.call_fail_total_timeout, TOTAL_MS / 1000))
                 return
             }
-            // 只记录点击已提交，不把它当作微信已拨出或对方已接通。
+            // 已识别微信通话页，撤掉遮罩；不声称对方已接通。
             if (step == STEP_DONE) {
                 succeed()
                 return
@@ -114,6 +145,7 @@ class WeChatCallService : AccessibilityService() {
         super.onServiceConnected()
         registerKick()
         connected = receiver != null
+        activeService = this
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -134,10 +166,12 @@ class WeChatCallService : AccessibilityService() {
     override fun onInterrupt() {
         // 系统临时叫停无障碍（比如另一个服务抢窗口）：当前这一通就不再硬凑，留痕给设置页
         if (running) fail(getString(R.string.call_fail_interrupted))
+        else { CallBridge.clearPending(this); removeShield() }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         connected = false
+        if (activeService === this) activeService = null
         unregisterKick()
         if (running) fail(getString(R.string.call_fail_interrupted))
         finish()
@@ -146,6 +180,7 @@ class WeChatCallService : AccessibilityService() {
 
     override fun onDestroy() {
         connected = false
+        if (activeService === this) activeService = null
         unregisterKick()
         if (running) fail(getString(R.string.call_fail_interrupted))
         finish()
@@ -189,12 +224,17 @@ class WeChatCallService : AccessibilityService() {
             // 设置页可能刚把开关关掉：立即作废任务。
             CallBridge.clearPending(this)
             config.lastCallResult = getString(R.string.call_state_skip_disabled)
+            removeShield()
             return
         }
         start(name)
     }
 
     private fun start(name: String) {
+        if (shield?.isAttachedToWindow != true && !prepareShield()) {
+            ConfigRepository.get(this).lastCallResult = getString(R.string.call_fail_shield)
+            return
+        }
         running = true
         busy = true
         remark = name
@@ -208,18 +248,20 @@ class WeChatCallService : AccessibilityService() {
         backTries = 0
         lastBackAt = 0L
         sawWeChat = false
+        weChatActivity = ""
         stableTicks = 0
         awayTicks = 0
         lastForegroundPkg = null
         weChatEventSeen = false
         handler.removeCallbacks(tick)
+        reportStage()
         handler.postDelayed(tick, 200L)
     }
 
     private fun succeed() {
         if (!running) return
         ConfigRepository.get(this).lastCallResult =
-            getString(R.string.call_state_success, remark, stamp())
+            getString(R.string.call_state_call_screen, remark, stamp())
         finish()
     }
 
@@ -240,6 +282,7 @@ class WeChatCallService : AccessibilityService() {
     }
 
     private fun finish() {
+        removeShield()
         running = false
         busy = false
         handler.removeCallbacks(tick)
@@ -279,7 +322,8 @@ class WeChatCallService : AccessibilityService() {
             STEP_CONTACTS -> stepClick(T_CONTACTS, STEP_CONTACT)
             STEP_CONTACT -> stepContact()
             STEP_CALL_MENU -> stepClick(T_CALL_MENU, STEP_VIDEO)
-            STEP_VIDEO -> stepClick(T_VIDEO, STEP_DONE)
+            STEP_VIDEO -> stepClick(T_VIDEO, STEP_VERIFY)
+            STEP_VERIFY -> verifyCallScreen()
             else -> {
                 succeed()
                 true
@@ -399,6 +443,21 @@ class WeChatCallService : AccessibilityService() {
     private fun goStep(next: Int) {
         step = next
         stepDeadline = SystemClock.uptimeMillis() + budget(next)
+        reportStage()
+    }
+
+    private fun reportStage() {
+        val description = getString(when (step) {
+            STEP_WAIT_HOME -> R.string.call_stage_home
+            STEP_CONTACTS -> R.string.call_stage_contacts
+            STEP_CONTACT -> R.string.call_stage_person
+            STEP_CALL_MENU -> R.string.call_stage_menu
+            STEP_VIDEO -> R.string.call_stage_video
+            STEP_VERIFY -> R.string.call_stage_verify
+            else -> R.string.call_stage_submitted
+        })
+        ConfigRepository.get(this).lastCallResult = getString(R.string.call_state_stage, remark, description)
+        shield?.findViewById<TextView>(R.id.dialingStage)?.text = description
     }
 
     private fun budget(s: Int): Long = when (s) {
@@ -406,6 +465,7 @@ class WeChatCallService : AccessibilityService() {
         STEP_CONTACTS -> 4_000L
         STEP_CONTACT -> 25_000L
         STEP_CALL_MENU -> 4_000L
+        STEP_VERIFY -> 6_000L
         else -> 3_000L
     }
 
@@ -415,6 +475,7 @@ class WeChatCallService : AccessibilityService() {
         STEP_CONTACT -> getString(R.string.call_fail_contact_timeout, remark)
         STEP_CALL_MENU -> getString(R.string.call_fail_menu_timeout, T_CALL_MENU)
         STEP_VIDEO -> getString(R.string.call_fail_video_timeout, T_VIDEO)
+        STEP_VERIFY -> getString(R.string.call_fail_verify_timeout)
         else -> getString(R.string.call_fail_unknown_step)
     }
 
@@ -497,14 +558,83 @@ class WeChatCallService : AccessibilityService() {
 
     /** 悬浮回家条可能成为活动窗口；只穿过自家悬浮层，绝不穿过其它应用操作后台微信。 */
     private fun foregroundRoot(): AccessibilityNodeInfo? {
-        val layers = windows.sortedByDescending { it.layer }
+        val layers = windows.orEmpty().sortedByDescending { it.layer }
         for (window in layers) {
             val root = window.root ?: continue
             val pkg = root.packageName?.toString()
-            if (pkg == packageName && window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            // 某些 MIUI 版本会把悬浮窗报告成应用窗口，按自家窗口标题精确识别。
+            val ownOverlay = pkg == packageName &&
+                (window.title?.toString() == "FamilyHomeReturnBar" ||
+                    window.title?.toString() == "family-home-call" ||
+                    window.title?.toString() == SHIELD_TITLE ||
+                    window.type != AccessibilityWindowInfo.TYPE_APPLICATION)
+            if (ownOverlay) continue
             if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION || window.isActive || window.isFocused) return root
         }
         return rootInActiveWindow
+    }
+
+    /** 只确认微信已进入可识别的通话页，不声称对方已接通。 */
+    private fun verifyCallScreen(): Boolean {
+        val root = foregroundRoot()?.takeIf { it.packageName?.toString() == CallBridge.WECHAT_PKG } ?: return false
+        val callActivity = weChatActivity.startsWith("com.tencent.mm.plugin.voip.")
+        val hasCallControls = findNode(root, "挂断") != null &&
+            (findNode(root, "切换摄像头") != null || findNode(root, "切到语音通话") != null ||
+                findNode(root, "等待对方接受邀请") != null)
+        if (!callActivity && !hasCallControls) return false
+        goStep(STEP_DONE)
+        return true
+    }
+
+    private fun prepareShield(): Boolean {
+        if (running || !connected) return false
+        if (shield?.isAttachedToWindow == true) return true
+        val manager = getSystemService(WindowManager::class.java) ?: return false
+        val view = runCatching { LayoutInflater.from(this).inflate(R.layout.overlay_dialing, null) }.getOrNull() ?: return false
+        view.findViewById<View>(R.id.dialingCancel).setOnClickListener { cancelAndGoHome() }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.OPAQUE
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            title = SHIELD_TITLE
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        val shown = runCatching { manager.addView(view, params) }.isSuccess
+        if (!shown) {
+            runCatching { manager.removeViewImmediate(view) }
+            return false
+        }
+        shield = view
+        // 无障碍遮罩不会让底下微信的无障碍节点消失，触摸却由遮罩接住。
+        HomeBarService.setDialingCovered(true)
+        handler.removeCallbacks(shieldTimeout)
+        handler.postDelayed(shieldTimeout, 45_000L)
+        return true
+    }
+
+    private fun removeShield() {
+        handler.removeCallbacks(shieldTimeout)
+        // 先恢复回家条，再拆掉唯一的取消入口。
+        HomeBarService.setDialingCovered(false)
+        val view = shield ?: return
+        shield = null
+        runCatching { getSystemService(WindowManager::class.java)?.removeViewImmediate(view) }
+    }
+
+    private fun cancelAndGoHome() {
+        val config = ConfigRepository.get(this)
+        config.lastCallResult = getString(R.string.call_state_cancelled)
+        config.recordNavigationAction(getString(R.string.navigation_dialing_cancel, stamp()))
+        finish()
+        runCatching {
+            startActivity(Intent(this, HomeActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            ))
+        }
     }
 
     /** 广度优先找可滚动容器（微信通讯录是 RecyclerView，但类名不固定，只能看 isScrollable）。 */

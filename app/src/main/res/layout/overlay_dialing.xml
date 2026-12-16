@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF123F68"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:padding="24dp"
+    android:clickable="true">
+
+    <ProgressBar
+        android:layout_width="64dp"
+        android:layout_height="64dp"
+        android:indeterminateTint="#FFFFFFFF"
+        android:contentDescription="@null" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:gravity="center"
+        android:text="@string/dialing_wait"
+        android:textColor="#FFFFFFFF"
+        android:textSize="32sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/dialingStage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:gravity="center"
+        android:text="@string/call_stage_home"
+        android:textColor="#FFFFFFFF"
+        android:textSize="22sp" />
+
+    <Button
+        android:id="@+id/dialingCancel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="40dp"
+        android:minHeight="72dp"
+        android:backgroundTint="#FFFFEB3B"
+        android:text="@string/dialing_cancel_home"
+        android:textColor="#FF111111"
+        android:textSize="24sp"
+        android:textStyle="bold" />
+</LinearLayout>
