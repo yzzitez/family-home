@@ -20,19 +20,24 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import com.family.home.data.ConfigRepository
 import com.family.home.data.Tile
+import com.family.home.access.CallBridge
+import com.family.home.access.WeChatCallService
 import com.family.home.voice.Speaker
 import com.family.home.voice.VoiceRecorder
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import kotlin.math.roundToInt
 
 /**
  * 家属设置：家人 / 应用 / 维护 / 诊断 四段，一屏滚动到底。
@@ -65,12 +70,19 @@ class SettingsActivity : AppCompatActivity() {
     private var micTileId: String? = null
 
     private val stopRecordTask = Runnable { finishRecord() }
+    private val refreshDiag = object : Runnable {
+        override fun run() {
+            refreshDiagnostics()
+            handler.postDelayed(this, 1_000L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
 
         config = ConfigRepository.get(this)
+        reserveHomeBarSpace()
         Speaker.init(this)
 
         personList = findViewById(R.id.personList)
@@ -83,6 +95,17 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.importBtn).setOnClickListener { startImport() }
         findViewById<Button>(R.id.wallpaperChooseBtn).setOnClickListener { pickWallpaper() }
         findViewById<Button>(R.id.wallpaperResetBtn).setOnClickListener { changeWallpaper(null) }
+        findViewById<Button>(R.id.overlaySettingsBtn).setOnClickListener { openOverlaySettings() }
+        findViewById<Button>(R.id.speechTestBtn).setOnClickListener {
+            Speaker.init(this)
+            Speaker.say(getString(R.string.speech_test_sample))
+            handler.postDelayed({ refreshDiagnostics() }, 1_000L)
+        }
+        findViewById<Button>(R.id.speechSettingsBtn).setOnClickListener {
+            if (!openQuietly(Intent("com.android.settings.TTS_SETTINGS"))) {
+                openQuietly(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
 
         rebuildLists()
         bindDiag()
@@ -91,7 +114,21 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         // 无障碍开关只能去系统设置里改，回来时刷新一下状态
+        Speaker.init(this)
+        handler.removeCallbacks(refreshDiag)
         bindDiag()
+        // 从权限页面回来后立即恢复唯一的回家入口，避免授予权限后还要重开桌面。
+        if (Settings.canDrawOverlays(this)) {
+            runCatching {
+                ContextCompat.startForegroundService(this, Intent(this, com.family.home.float.HomeBarService::class.java))
+            }
+        }
+        handler.postDelayed(refreshDiag, 1_000L)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(refreshDiag)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -451,6 +488,21 @@ class SettingsActivity : AppCompatActivity() {
 
     // ==================== 维护 ====================
 
+    private fun openOverlaySettings() {
+        // 优先进入本应用的悬浮窗授权页；MIUI 不支持直达时退到权限列表，再退应用详情。
+        val opened = openQuietly(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) ||
+            openQuietly(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) ||
+            openQuietly(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        if (!opened) toast(R.string.overlay_settings_failed)
+    }
+
+    private fun reserveHomeBarSpace() {
+        val scroll = findViewById<ScrollView>(R.id.settingsScroll)
+        // 预留最大档高度，40→56→72dp 时页面不跳动，也不会让新变大的悬浮条盖住选项。
+        val bottom = ((maxOf(72, config.barHeightDp) + 16) * resources.displayMetrics.density).roundToInt()
+        scroll.setPadding(scroll.paddingLeft, scroll.paddingTop, scroll.paddingRight, bottom)
+    }
+
     private fun enterMaintain() {
         config.maintainUntil = System.currentTimeMillis() + 10 * 60 * 1000L
         Speaker.say(getString(R.string.maintain_on))
@@ -507,15 +559,24 @@ class SettingsActivity : AppCompatActivity() {
 
     // ==================== 诊断 ====================
 
-    private fun bindDiag() {
+    private fun refreshDiagnostics() {
         val access = findViewById<TextView>(R.id.diagAccess)
-        access.text = getString(if (isAccessibilityOn()) R.string.access_on else R.string.access_off)
+        access.text = getString(when {
+            !CallBridge.isServiceEnabled(this) -> R.string.access_off
+            !WeChatCallService.connected -> R.string.access_disconnected
+            else -> R.string.access_on
+        })
         // 未开启时点一下就跳系统无障碍页，省得家属自己翻设置
         access.setOnClickListener { openQuietly(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
 
         findViewById<TextView>(R.id.diagWxVersion).text = getString(R.string.wx_version, wxVersion())
         findViewById<TextView>(R.id.diagLastCall).text = getString(R.string.last_call, config.lastCallResult)
+        findViewById<TextView>(R.id.diagSpeech).text = getString(R.string.speech_status, Speaker.diagnostic(this))
+    }
 
+    private fun bindDiag() {
+        reserveHomeBarSpace()
+        refreshDiagnostics()
         val sw = findViewById<SwitchCompat>(R.id.wechatSwitch)
         sw.setOnCheckedChangeListener(null)
         sw.isChecked = config.wechatEnabled
@@ -539,16 +600,9 @@ class SettingsActivity : AppCompatActivity() {
                 R.id.bar72 -> 72
                 else -> 56
             }
+            reserveHomeBarSpace()
             toast(R.string.saving)
         }
-    }
-
-    private fun isAccessibilityOn(): Boolean {
-        val raw = Settings.Secure.getString(
-            contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return raw.contains(packageName)
     }
 
     private fun wxVersion(): String = runCatching {

@@ -9,6 +9,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
+    android:paddingBottom="88dp"
     android:fillViewport="true">
 
     <LinearLayout
@@ -27,6 +28,15 @@
             android:textColor="@color/white"
             android:textSize="26sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/overlaySettingsBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="56dp"
+            android:text="@string/overlay_settings"
+            android:textSize="18sp" />
 
         <!-- ============ 家人 ============ -->
         <TextView
@@ -168,6 +178,32 @@
             android:padding="12dp"
             android:textColor="@color/white"
             android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/diagSpeech"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#1AFFFFFF"
+            android:padding="12dp"
+            android:textColor="@color/white"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/speechTestBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:text="@string/speech_test"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/speechSettingsBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:text="@string/speech_settings"
+            android:textSize="18sp" />
 
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/wechatSwitch"

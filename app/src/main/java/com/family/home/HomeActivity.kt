@@ -3,16 +3,16 @@ package com.family.home
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.WindowInsets
-import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.family.home.data.ConfigRepository
 import com.family.home.data.Tile
 import com.family.home.ui.TileView
@@ -31,20 +31,26 @@ class HomeActivity : AppCompatActivity() {
     private val data = ArrayList<Tile>()
 
     private var pendingIndex = -1
+    private var selectedIndex = -1
+    private var selectedTileId: String? = null
     private var pendingAt = 0L
     private val confirmWindow = 3_000L
 
-    private var hintAt = 0L
     private var loadedWallpaper: String? = null
     private var wallpaperBitmap: android.graphics.Bitmap? = null
-    private val handler = Handler(Looper.getMainLooper())
+    private var systemTop = 0
+    private var systemBottom = 0
+    private var systemLeft = 0
+    private var systemRight = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_home)
-        refreshImmersive()
+        showStatusBar()
 
         config = ConfigRepository.get(this)
+        bindSystemInsets()
+        selectedTileId = savedInstanceState?.getString("selectedTileId")
         Speaker.init(this)
 
         val ids = intArrayOf(R.id.tile0, R.id.tile1, R.id.tile2, R.id.tile3, R.id.tile4, R.id.tile5)
@@ -62,80 +68,62 @@ class HomeActivity : AppCompatActivity() {
         reserveHomeBarSpace()
         bind()
         bindWallpaper()
-        clearPending()
+        pendingIndex = -1
+        selectedIndex = data.indexOfFirst { it.id == selectedTileId }
+        tiles.forEachIndexed { index, tile -> tile.highlighted = index == selectedIndex }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("selectedTileId", selectedTileId)
+        super.onSaveInstanceState(outState)
     }
 
     private fun reserveHomeBarSpace() {
         // 首页不再画第二条按钮，只留出与悬浮条等高的空间，避免挡住最下排卡片。
         val content = findViewById<View>(R.id.homeContent)
         val barHeight = (config.barHeightDp * resources.displayMetrics.density).roundToInt()
-        content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, barHeight)
+        content.setPadding(systemLeft, systemTop, systemRight, systemBottom + barHeight)
+    }
+
+    private fun bindSystemInsets() {
+        val root = findViewById<View>(R.id.homeRoot)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            // 壁纸不留顶边；仅卡片避开时间、电量、刘海和仍存在的系统导航栏。
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            systemTop = safe.top
+            systemBottom = safe.bottom
+            systemLeft = safe.left
+            systemRight = safe.right
+            val scrim = findViewById<View>(R.id.homeStatusScrim)
+            scrim.layoutParams = scrim.layoutParams.apply { height = systemTop }
+            reserveHomeBarSpace()
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        // 从别的页面或弹窗回来后，状态栏/导航键可能被系统重新显示，这里再藏一次。
-        if (hasFocus) refreshImmersive()
+        if (hasFocus) showStatusBar()
     }
 
-    /**
-     * 只有把自己设成「默认桌面」时才全屏。
-     * 不是默认桌面时把系统栏放回来并提示一句——否则老人会在别人的桌面上看到半截界面，
-     * 却不知道是什么原因。
-     */
-    private fun refreshImmersive() {
-        if (isDefaultLauncher()) {
-            applyImmersive()
-            return
-        }
-        showSystemBars()
-        val now = SystemClock.uptimeMillis()
-        if (now - hintAt > HINT_GAP_MS) {
-            hintAt = now
-            Toast.makeText(this, getString(R.string.home_not_default), Toast.LENGTH_LONG).show()
-        }
-    }
-
-    /** 当前默认桌面是不是自己。resolveActivity + MATCH_DEFAULT_ONLY 拿到的就是系统真正会启动的那个。 */
-    private fun isDefaultLauncher(): Boolean = runCatching {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val resolved = packageManager.resolveActivity(
-            intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
-        )
-        resolved?.activityInfo?.packageName == packageName
-    }.getOrDefault(false)
-
-    private fun showSystemBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.show(WindowInsets.Type.systemBars())
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-        }
-    }
-
-    /**
-     * 首页全屏：隐藏状态栏和底部导航键，只剩桌面本身。
-     * Android 11+ 不允许永久隐藏，边缘上滑会临时露出，几秒后自动收回。
-     */
-    private fun applyImmersive() {
+    private fun showStatusBar() {
+        // 时间、电量和信号始终可见；导航栏是否存在交给系统和配套模块处理。
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        @Suppress("DEPRECATION")
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.isStatusBarContrastEnforced = false
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.apply {
-                hide(WindowInsets.Type.systemBars())
-                systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
+            window.insetsController?.show(WindowInsets.Type.statusBars())
         } else {
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                )
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
     }
 
@@ -179,12 +167,22 @@ class HomeActivity : AppCompatActivity() {
         if (pkg == null) return null
         return runCatching {
             val d = packageManager.getApplicationIcon(pkg)
-            val w = d.intrinsicWidth.coerceAtLeast(1)
-            val h = d.intrinsicHeight.coerceAtLeast(1)
+            val w = d.intrinsicWidth.coerceAtLeast(192)
+            val h = d.intrinsicHeight.coerceAtLeast(192)
             val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
             val c = android.graphics.Canvas(bmp)
-            d.setBounds(0, 0, w, h)
-            d.draw(c)
+            if (d is android.graphics.drawable.AdaptiveIconDrawable) {
+                // MIUI 会把应用图标先裁成圆角方块；改画原始前景、背景，再由卡片统一裁圆。
+                val insetX = w / 4
+                val insetY = h / 4
+                listOfNotNull(d.background, d.foreground).forEach { layer ->
+                    layer.setBounds(-insetX, -insetY, w + insetX, h + insetY)
+                    layer.draw(c)
+                }
+            } else {
+                d.setBounds(0, 0, w, h)
+                d.draw(c)
+            }
             bmp
         }.getOrNull()
     }
@@ -195,34 +193,23 @@ class HomeActivity : AppCompatActivity() {
         val now = SystemClock.uptimeMillis()
         if (pendingIndex == index && now - pendingAt <= confirmWindow) {
             execute(index)
-            clearPending()
+            pendingIndex = -1
             return
         }
         select(index, now)
     }
 
     private fun select(index: Int, now: Long) {
-        clearPending()
+        tiles.forEach { it.highlighted = false }
+        selectedIndex = index
         pendingIndex = index
         pendingAt = now
         tiles.getOrNull(index)?.highlighted = true
 
         val t = data.getOrNull(index) ?: return
+        selectedTileId = t.id
         val voice = t.voicePath?.let { File(it) }?.takeIf { it.exists() }
-        val text = when (t.kind) {
-            Tile.Kind.PERSON -> getString(R.string.speak_call_hint, t.label)
-            else -> getString(R.string.speak_open, t.label)
-        }
-        Speaker.say(text, voice)
-
-        handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ clearPending() }, confirmWindow)
-    }
-
-    private fun clearPending() {
-        pendingIndex = -1
-        tiles.forEach { it.highlighted = false }
-        handler.removeCallbacksAndMessages(null)
+        Speaker.say(t.label, voice)
     }
 
     private fun execute(index: Int) {
@@ -236,13 +223,9 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun startWeChatCall(t: Tile) {
-        val remark = t.wechatRemark
-        if (!config.wechatEnabled || remark.isNullOrBlank()) {
-            Speaker.say(getString(R.string.speak_need_help))
-            return
+        if (com.family.home.access.CallBridge.request(this, t.wechatRemark.orEmpty())) {
+            Speaker.say(getString(R.string.speak_calling, t.label))
         }
-        Speaker.say(getString(R.string.speak_calling, t.label))
-        com.family.home.access.CallBridge.request(this, remark)
     }
 
     private fun launchApp(pkg: String?) {
@@ -264,11 +247,6 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        super.onDestroy()
-    }
-
     private fun startHomeBar() {
         val i = Intent(this, com.family.home.float.HomeBarService::class.java)
         ContextCompat.startForegroundService(this, i)
@@ -277,11 +255,7 @@ class HomeActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // 首页上按返回什么也不做，避免老人退出到系统桌面
-        clearPending()
+        pendingIndex = -1
     }
 
-    private companion object {
-        /** 「请设为默认桌面」这句提示的重复间隔，避免每次回首页都弹一遍。 */
-        const val HINT_GAP_MS = 10_000L
-    }
 }

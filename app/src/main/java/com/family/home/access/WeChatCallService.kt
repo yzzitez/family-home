@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.text.format.DateFormat
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.family.home.R
 import com.family.home.data.ConfigRepository
@@ -28,7 +30,11 @@ import com.family.home.voice.Speaker
  */
 class WeChatCallService : AccessibilityService() {
 
-    private companion object {
+    companion object {
+        var connected = false
+            private set
+        var busy = false
+            private set
         const val STEP_WAIT_HOME = 0
         const val STEP_CONTACTS = 1
         const val STEP_CONTACT = 2
@@ -36,15 +42,15 @@ class WeChatCallService : AccessibilityService() {
         const val STEP_VIDEO = 4
         const val STEP_DONE = 5
 
-        /** 整条链路的总预算。老人点完两次后最多等 15 秒，超了就降级，不让他干等。 */
-        const val TOTAL_MS = 15_000L
+        /** 含返回首页和翻找联系人，40 秒是硬上限；各步骤仍有更短的超时。 */
+        private const val TOTAL_MS = 40_000L
         /** 每步动作之后的留白，页面没渲染完就点是最常见的失败原因，取 300~600 的中值。 */
         const val STEP_GAP_MS = 450L
         /** 同一步没成功时的重试间隔。 */
         const val RETRY_GAP_MS = 300L
         /** 同一 step 的动作最小间隔，防事件风暴。 */
         const val DEBOUNCE_MS = 300L
-        const val MAX_SCROLL = 3
+        private const val MAX_SCROLL = 40
         const val MAX_UP_LEVELS = 12
 
         // 微信自己的界面文案，不能进 strings.xml：这些是要"原样匹配微信 UI"的，
@@ -64,6 +70,10 @@ class WeChatCallService : AccessibilityService() {
     private var lastActStep = -1
     private var lastActAt = 0L
     private var scrollTries = 0
+    private var resettingContacts = true
+    private var backTries = 0
+    private var lastBackAt = 0L
+    private var weChatActivity = ""
 
     /** 是否真的收到过微信的窗口状态变化，用来判断"微信起来了"而不是"残留的旧窗口"。 */
     private var weChatEventSeen = false
@@ -80,7 +90,7 @@ class WeChatCallService : AccessibilityService() {
                 fail(getString(R.string.call_fail_total_timeout, TOTAL_MS / 1000))
                 return
             }
-            // 已经点完视频通话：不再校验页面（微信会立刻切到通话页，再校验只会误判失败）
+            // 只记录点击已提交，不把它当作微信已拨出或对方已接通。
             if (step == STEP_DONE) {
                 succeed()
                 return
@@ -89,7 +99,10 @@ class WeChatCallService : AccessibilityService() {
                 fail(timeoutReason())
                 return
             }
-            val moved = advance(now)
+            val moved = runCatching { advance(now) }.getOrElse {
+                fail(getString(R.string.call_fail_page_unavailable))
+                false
+            }
             if (!running) return
             handler.postDelayed(this, if (moved) STEP_GAP_MS else RETRY_GAP_MS)
         }
@@ -98,6 +111,7 @@ class WeChatCallService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         registerKick()
+        connected = receiver != null
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -105,7 +119,11 @@ class WeChatCallService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg != CallBridge.WECHAT_PKG) return
 
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) weChatEventSeen = true
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            weChatEventSeen = true
+            val name = event.className?.toString().orEmpty()
+            if (name.startsWith("com.tencent.mm.")) weChatActivity = name
+        }
 
         // 事件只负责"开始"。运行中不做任何页面操作，所有点击都由 tick 统一节奏
         if (!running) maybeStart()
@@ -117,13 +135,17 @@ class WeChatCallService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        connected = false
         unregisterKick()
+        if (running) fail(getString(R.string.call_fail_interrupted))
         finish()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        connected = false
         unregisterKick()
+        if (running) fail(getString(R.string.call_fail_interrupted))
         finish()
         super.onDestroy()
     }
@@ -157,12 +179,12 @@ class WeChatCallService : AccessibilityService() {
 
     private fun maybeStart() {
         if (running) return
-        val name = CallBridge.peek(this) ?: return
+        val name = CallBridge.consume(this) ?: return
         if (name.isBlank()) return
 
         val config = ConfigRepository.get(this)
         if (!config.wechatEnabled) {
-            // 设置页可能刚把开关关掉：任务作废，别等 15 秒超时再报错
+            // 设置页可能刚把开关关掉：立即作废任务。
             CallBridge.clearPending(this)
             config.lastCallResult = getString(R.string.call_state_skip_disabled)
             return
@@ -172,6 +194,7 @@ class WeChatCallService : AccessibilityService() {
 
     private fun start(name: String) {
         running = true
+        busy = true
         remark = name
         step = STEP_WAIT_HOME
         startedAt = SystemClock.uptimeMillis()
@@ -179,6 +202,9 @@ class WeChatCallService : AccessibilityService() {
         lastActStep = -1
         lastActAt = 0L
         scrollTries = 0
+        resettingContacts = true
+        backTries = 0
+        lastBackAt = 0L
         stableTicks = 0
         awayTicks = 0
         lastForegroundPkg = null
@@ -202,6 +228,7 @@ class WeChatCallService : AccessibilityService() {
         if (!running) return
         ConfigRepository.get(this).lastCallResult =
             getString(R.string.call_state_fail, reason, stamp())
+        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
         runCatching {
             Speaker.init(applicationContext)
             Speaker.say(getString(R.string.speak_need_help))
@@ -211,6 +238,7 @@ class WeChatCallService : AccessibilityService() {
 
     private fun finish() {
         running = false
+        busy = false
         handler.removeCallbacks(tick)
         CallBridge.clearPending(this)
         step = STEP_WAIT_HOME
@@ -227,7 +255,7 @@ class WeChatCallService : AccessibilityService() {
         // 手机被切到别的应用：连续 3 次（约 1 秒）都不在微信就收手，绝不在别人家的应用里乱点。
         // 读不到根（pkg == null）说明页面正在切，这种不算"离开"，否则切页会被误判成失败。
         if (step != STEP_WAIT_HOME) {
-            val pkg = rootInActiveWindow?.packageName?.toString()
+            val pkg = foregroundRoot()?.packageName?.toString()
             when {
                 pkg == null -> Unit
                 pkg == CallBridge.WECHAT_PKG -> awayTicks = 0
@@ -245,10 +273,10 @@ class WeChatCallService : AccessibilityService() {
 
         return when (step) {
             STEP_WAIT_HOME -> stepWaitHome()
-            STEP_CONTACTS -> stepClick(T_CONTACTS, 2, STEP_CONTACT)
+            STEP_CONTACTS -> stepClick(T_CONTACTS, STEP_CONTACT)
             STEP_CONTACT -> stepContact()
-            STEP_CALL_MENU -> stepClick(T_CALL_MENU, 2, STEP_VIDEO)
-            STEP_VIDEO -> stepClick(T_VIDEO, 3, STEP_DONE)
+            STEP_CALL_MENU -> stepClick(T_CALL_MENU, STEP_VIDEO)
+            STEP_VIDEO -> stepClick(T_VIDEO, STEP_DONE)
             else -> {
                 succeed()
                 true
@@ -262,7 +290,7 @@ class WeChatCallService : AccessibilityService() {
      * 3) 连续两次读到微信（或至少收到过一次 WINDOW_STATE_CHANGED），排除旧窗口残留。
      */
     private fun stepWaitHome(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = foregroundRoot() ?: return false
         val pkg = root.packageName?.toString()
         if (pkg != CallBridge.WECHAT_PKG) {
             lastForegroundPkg = pkg
@@ -275,33 +303,46 @@ class WeChatCallService : AccessibilityService() {
         }
         val needTicks = if (weChatEventSeen) 1 else 2
         if (stableTicks < needTicks) return false
-        if (findNode(root, T_CONTACTS) == null) return false
+        // 微信可能停在聊天/详情页；有限次数返回首页，通话页和可见通话按钮出现时立即停手。
+        if (weChatActivity.contains("voip", ignoreCase = true) ||
+            findNode(root, "挂断") != null || findNode(root, "取消通话") != null) {
+            fail(getString(R.string.call_fail_already_calling))
+            return false
+        }
+        if (findNode(root, T_CONTACTS) == null) {
+            val now = SystemClock.uptimeMillis()
+            if (backTries < 4 && now - lastBackAt >= 900L) {
+                backTries++
+                lastBackAt = now
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            return false
+        }
         goStep(STEP_CONTACTS)
         return true
     }
 
-    /** 通用一步：找到文本 → 按约定层级向上点 → 成功就进下一步。 */
-    private fun stepClick(text: String, upLevels: Int, next: Int): Boolean {
-        val root = rootInActiveWindow ?: return false
+    /** 完整匹配按钮文字，点击最近的可点击容器。 */
+    private fun stepClick(text: String, next: Int): Boolean {
+        val root = foregroundRoot()?.takeIf { it.packageName?.toString() == CallBridge.WECHAT_PKG } ?: return false
         val node = findNode(root, text) ?: return false
         // 只有真的要动手了才记时间：页面还没渲染出来时不应该占用这条 300ms 的防抖窗口
         markAct()
-        if (!clickUp(node, upLevels)) return false
+        if (!clickUp(node)) return false
         goStep(next)
         return true
     }
 
     /**
-     * 通讯录里找联系人。找不到就往下翻，最多 3 屏（DESIGN 3）。
-     * 翻到底还找不到：直接降级，不在通讯录里无限滚。
+     * 从当前可见项开始找，未找到则回顶部再向下查；次数和总时长均有上限。
      */
     private fun stepContact(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = foregroundRoot()?.takeIf { it.packageName?.toString() == CallBridge.WECHAT_PKG } ?: return false
 
         val node = findContact(root, remark)
         if (node != null) {
             markAct()
-            return if (clickUp(node, 6)) {
+            return if (clickUp(node)) {
                 goStep(STEP_CALL_MENU)
                 true
             } else {
@@ -309,11 +350,26 @@ class WeChatCallService : AccessibilityService() {
             }
         }
 
+        val scroller = findScrollable(root)
+        // 先回列表顶部，避免微信上次停在下半段导致前面的联系人永远找不到。
+        if (resettingContacts && scroller != null) {
+            if (scrollTries < MAX_SCROLL && scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+                scrollTries++
+                markAct()
+                return true
+            }
+            if (scrollTries >= MAX_SCROLL) {
+                fail(getString(R.string.call_fail_contact_timeout, remark))
+                return false
+            }
+            resettingContacts = false
+            scrollTries = 0
+        }
+
         if (scrollTries >= MAX_SCROLL) {
             fail(getString(R.string.call_fail_contact_missing, remark))
             return false
         }
-        val scroller = findScrollable(root)
         if (scroller == null) {
             // 连滚动容器都没有，说明根本没在通讯录页：不硬撑
             fail(getString(R.string.call_fail_not_contacts_page, remark))
@@ -321,7 +377,10 @@ class WeChatCallService : AccessibilityService() {
         }
         scrollTries++
         markAct()
-        scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        if (!scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+            fail(getString(R.string.call_fail_contact_missing, remark))
+            return false
+        }
         // 返回 true 只表示"这一步做了动作"，翻页后要等渲染，用 STEP_GAP 的节奏再来
         return true
     }
@@ -332,9 +391,9 @@ class WeChatCallService : AccessibilityService() {
     }
 
     private fun budget(s: Int): Long = when (s) {
-        STEP_WAIT_HOME -> 5_000L
+        STEP_WAIT_HOME -> 10_000L
         STEP_CONTACTS -> 4_000L
-        STEP_CONTACT -> 6_000L
+        STEP_CONTACT -> 25_000L
         STEP_CALL_MENU -> 4_000L
         else -> 3_000L
     }
@@ -360,44 +419,56 @@ class WeChatCallService : AccessibilityService() {
 
     /**
      * 找文本节点。微信里同一个字会命中好几个节点（列表项、群名、搜索建议），
-     * 所以优先"完全等于"，其次"contentDescription 完全等于"，最后才是"包含"。
+     * 只接受可见节点的完整文字或描述，不允许包含匹配。
      */
     private fun findNode(root: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
-        val hits = root.findAccessibilityNodeInfosByText(text).orEmpty()
-        return hits.firstOrNull { it.text?.toString() == text }
-            ?: hits.firstOrNull { it.contentDescription?.toString() == text }
-            ?: hits.firstOrNull()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addLast(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 2000) {
+            val node = queue.removeFirst()
+            if (node.isVisibleToUser && node.isEnabled &&
+                (node.text?.toString() == text || node.contentDescription?.toString() == text)) return node
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.addLast(it) }
+        }
+        return null
     }
 
     private fun findContact(root: AccessibilityNodeInfo, name: String): AccessibilityNodeInfo? {
-        val hits = root.findAccessibilityNodeInfosByText(name).orEmpty()
+        val hits = root.findAccessibilityNodeInfosByText(name).orEmpty().filter { it.isVisibleToUser && it.isEnabled }
         // 只认完全相等：备注名"大儿子"绝不能命中"大儿子家"这种群聊
         return hits.firstOrNull { it.text?.toString() == name }
-            ?: hits.firstOrNull { it.contentDescription?.toString() == name }
+            ?: findNode(root, name)
     }
 
     /**
      * 文本节点本身几乎都不可点，真正能吃 ACTION_CLICK 的是上面的容器。
-     * 三层兜底，任一层成功即返回：约定的层级 → 一路向上的第一个 clickable → 节点自己。
+     * 从自身向上找最近的可点击容器；动作失败时不继续点更大的祖先容器。
      */
-    private fun clickUp(node: AccessibilityNodeInfo, upLevels: Int): Boolean {
-        var cur: AccessibilityNodeInfo? = node
-        var level = 0
-        while (cur != null && level < upLevels) {
-            cur = cur.parent
-            level++
-        }
-        if (cur != null && cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-
+    private fun clickUp(node: AccessibilityNodeInfo): Boolean {
         var walk: AccessibilityNodeInfo? = node
         var guard = 0
         while (walk != null && guard < MAX_UP_LEVELS) {
-            if (walk.isClickable && walk.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            if (walk.isVisibleToUser && walk.isEnabled && walk.isClickable) {
+                return walk.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
             walk = walk.parent
             guard++
         }
 
-        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        return false
+    }
+
+    /** 悬浮回家条可能成为活动窗口；只穿过自家悬浮层，绝不穿过其它应用操作后台微信。 */
+    private fun foregroundRoot(): AccessibilityNodeInfo? {
+        val layers = windows.sortedByDescending { it.layer }
+        for (window in layers) {
+            val root = window.root ?: continue
+            val pkg = root.packageName?.toString()
+            if (pkg == packageName && window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION || window.isActive || window.isFocused) return root
+        }
+        return rootInActiveWindow
     }
 
     /** 广度优先找可滚动容器（微信通讯录是 RecyclerView，但类名不固定，只能看 isScrollable）。 */
@@ -408,7 +479,7 @@ class WeChatCallService : AccessibilityService() {
         while (queue.isNotEmpty() && visited < 400) {
             val node = queue.removeFirst()
             visited++
-            if (node.isScrollable) return node
+            if (node.isVisibleToUser && node.isScrollable) return node
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 queue.addLast(child)

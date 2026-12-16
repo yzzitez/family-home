@@ -143,6 +143,12 @@ class TileView @JvmOverloads constructor(
                 addCircle(cx, cy, imgD / 2f, android.graphics.Path.Direction.CW)
             }
             canvas.clipPath(circle)
+            // 旧式图标可能已带透明圆角；补满圆形底色，不能只裁剪后仍露出方形轮廓。
+            if (photo == null && icon != null) {
+                fillPaint.color = Color.BLACK
+                fillPaint.alpha = 255
+                canvas.drawCircle(cx, cy, imgD / 2f, fillPaint)
+            }
             val side = minOf(target.width, target.height).toFloat()
             // 源矩形必须是整型 Rect（Canvas 没有 RectF 源的 drawBitmap 重载）
             val src = android.graphics.Rect(

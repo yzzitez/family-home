@@ -2,6 +2,9 @@ package com.family.home.access
 
 import android.content.Context
 import android.content.Intent
+import android.content.ComponentName
+import android.provider.Settings
+import android.widget.Toast
 import android.os.SystemClock
 import com.family.home.R
 import com.family.home.data.ConfigRepository
@@ -38,31 +41,33 @@ object CallBridge {
     /**
      * 置任务、拉起微信，然后叫醒 WeChatCallService。
      *
-     * 返回 false 表示"这通电话没指望了"。当前 HomeActivity 忽略返回值（契约写死），
-     * 所以失败提示由本方法自己播报，保证老人一定能听到，而不是沉默。
+     * 失败时同时写诊断、显示文字并播报，语音未配置也能看出问题。
      */
     fun request(context: Context, remark: String): Boolean {
         val app = context.applicationContext
         val name = remark.trim()
         val config = ConfigRepository.get(app)
+        if (WeChatCallService.busy) {
+            Toast.makeText(app, R.string.call_state_busy, Toast.LENGTH_LONG).show()
+            return false
+        }
 
         if (name.isEmpty()) {
-            config.lastCallResult = app.getString(R.string.call_state_fail_no_remark)
-            return false
+            return reject(app, R.string.call_state_fail_no_remark)
         }
 
         // 总开关是最后一道闸：设置页关掉之后，即使调用方漏判也不能真拨出去
         if (!config.wechatEnabled) {
-            config.lastCallResult = app.getString(R.string.call_state_skip_disabled)
-            return false
+            return reject(app, R.string.call_state_skip_disabled)
         }
+
+        if (!isServiceEnabled(app)) return reject(app, R.string.call_state_fail_accessibility)
+        if (!WeChatCallService.connected) return reject(app, R.string.call_state_fail_service_disconnected)
 
         val launch = app.packageManager.getLaunchIntentForPackage(WECHAT_PKG)
         if (launch == null) {
             // 微信没装（或装成了别的应用分身）：不静默失败，直接喊人
-            config.lastCallResult = app.getString(R.string.call_state_fail_no_wechat)
-            speakNeedHelp(app)
-            return false
+            return reject(app, R.string.call_state_fail_no_wechat)
         }
 
         // 先写任务再启动微信：服务是被窗口事件唤醒的，顺序反过来会读到空任务
@@ -73,12 +78,30 @@ object CallBridge {
         val started = runCatching { app.startActivity(launch) }.isSuccess
         if (!started) {
             clearPending(app)
-            config.lastCallResult = app.getString(R.string.call_state_fail_blocked)
-            return false
+            return reject(app, R.string.call_state_fail_blocked)
         }
 
         kickService(app)
+        val message = app.getString(R.string.call_state_pending, name)
+        Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
         return true
+    }
+
+    fun isServiceEnabled(context: Context): Boolean {
+        val expected = ComponentName(context, WeChatCallService::class.java)
+        val raw = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?: return false
+        return raw.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    }
+
+    private fun reject(context: Context, message: Int): Boolean {
+        clearPending(context)
+        val text = context.getString(message)
+        ConfigRepository.get(context).lastCallResult = text
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        Speaker.init(context)
+        Speaker.say(text)
+        return false
     }
 
     /**
@@ -113,20 +136,12 @@ object CallBridge {
     }
 
     private fun kickService(app: Context) {
-        // 无障碍没开时这条广播没人收：静默失败即可，lastCallResult 已经写了"进行中"，
-        // 设置页诊断区能看出来是"服务没开"，不需要崩给老人看
+        // 已确认拨号服务连接后，用包内广播通知它领取任务。
         runCatching {
             val i = Intent(ACTION_START_PENDING)
                 .setPackage(app.packageName)
                 .putExtra(KEY_REMARK, "kick")
             app.sendBroadcast(i)
-        }
-    }
-
-    private fun speakNeedHelp(app: Context) {
-        runCatching {
-            Speaker.init(app)
-            Speaker.say(app.getString(R.string.speak_wechat_missing))
         }
     }
 
