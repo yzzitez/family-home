@@ -28,6 +28,15 @@ class ConfigRepository private constructor(private val app: Context) {
         get() = sp.getBoolean(KEY_WX_ON, true)
         set(value) = sp.edit { putBoolean(KEY_WX_ON, value) }
 
+    var hideStatusBar: Boolean
+        get() = sp.getBoolean(KEY_HIDE_STATUS, true)
+        set(value) = sp.edit { putBoolean(KEY_HIDE_STATUS, value) }
+
+    /** 只替换首页显示，相册原始配置和照片不动，关掉后立即恢复。 */
+    var showBatteryTile: Boolean
+        get() = sp.getBoolean(KEY_BATTERY_TILE, true)
+        set(value) = sp.edit { putBoolean(KEY_BATTERY_TILE, value) }
+
     var barHeightDp: Int
         get() = sp.getInt(KEY_BAR_H, 56)
         set(value) = sp.edit { putInt(KEY_BAR_H, value) }
@@ -49,6 +58,16 @@ class ConfigRepository private constructor(private val app: Context) {
         get() = sp.getString(KEY_LAST_CALL, "无") ?: "无"
         set(value) = sp.edit { putString(KEY_LAST_CALL, value) }
 
+    var lastNavigationAction: String
+        get() = sp.getString(KEY_LAST_NAVIGATION, "") ?: ""
+        set(value) = sp.edit { putString(KEY_LAST_NAVIGATION, value) }
+
+    fun recordNavigationAction(message: String) {
+        // 保留少量带时间的动作，排查后手动回家不会覆盖掉拨号时的关键动作。
+        val entries = lastNavigationAction.lineSequence().filter { it.isNotBlank() }.toList()
+        lastNavigationAction = (entries + message).takeLast(6).joinToString("\n")
+    }
+
     fun isMaintainMode(): Boolean = System.currentTimeMillis() < maintainUntil
 
     fun photoDir(): File = File(app.filesDir, "photos").apply { mkdirs() }
@@ -58,6 +77,8 @@ class ConfigRepository private constructor(private val app: Context) {
         put("tiles", toJson(tiles))
         put("wechatEnabled", wechatEnabled)
         put("barHeightDp", barHeightDp)
+        put("hideStatusBar", hideStatusBar)
+        put("showBatteryTile", showBatteryTile)
     }.toString(2)
 
     fun importJson(raw: String): Boolean = runCatching {
@@ -68,6 +89,8 @@ class ConfigRepository private constructor(private val app: Context) {
         tiles = list
         wechatEnabled = o.optBoolean("wechatEnabled", true)
         barHeightDp = o.optInt("barHeightDp", 56)
+        hideStatusBar = o.optBoolean("hideStatusBar", true)
+        showBatteryTile = o.optBoolean("showBatteryTile", true)
         true
     }.getOrDefault(false)
 
@@ -90,10 +113,13 @@ class ConfigRepository private constructor(private val app: Context) {
         private const val KEY_PIN = "pin"
         private const val KEY_WX_ON = "wx_on"
         private const val KEY_BAR_H = "bar_h"
+        private const val KEY_HIDE_STATUS = "hide_status"
+        private const val KEY_BATTERY_TILE = "battery_tile"
         private const val KEY_WALLPAPER = "wallpaper_path"
         private const val KEY_MAINTAIN = "maintain"
         private const val KEY_BAR_HIDE = "bar_hide"
         private const val KEY_LAST_CALL = "last_call"
+        private const val KEY_LAST_NAVIGATION = "last_navigation"
 
         @Volatile
         private var instance: ConfigRepository? = null

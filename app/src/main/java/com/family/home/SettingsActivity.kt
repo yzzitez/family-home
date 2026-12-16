@@ -96,6 +96,9 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.wallpaperChooseBtn).setOnClickListener { pickWallpaper() }
         findViewById<Button>(R.id.wallpaperResetBtn).setOnClickListener { changeWallpaper(null) }
         findViewById<Button>(R.id.overlaySettingsBtn).setOnClickListener { openOverlaySettings() }
+        findViewById<Button>(R.id.openGalleryBtn).setOnClickListener {
+            openQuietly(Intent(this, GalleryActivity::class.java))
+        }
         findViewById<Button>(R.id.speechTestBtn).setOnClickListener {
             Speaker.init(this)
             Speaker.say(getString(R.string.speech_test_sample))
@@ -571,12 +574,30 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.diagWxVersion).text = getString(R.string.wx_version, wxVersion())
         findViewById<TextView>(R.id.diagLastCall).text = getString(R.string.last_call, config.lastCallResult)
+        val navigation = config.lastNavigationAction.ifEmpty { getString(R.string.navigation_none) }
+        findViewById<TextView>(R.id.diagNavigation).text = getString(R.string.navigation_diagnostic, navigation)
         findViewById<TextView>(R.id.diagSpeech).text = getString(R.string.speech_status, Speaker.diagnostic(this))
     }
 
     private fun bindDiag() {
         reserveHomeBarSpace()
         refreshDiagnostics()
+        val hideStatus = findViewById<SwitchCompat>(R.id.hideStatusSwitch)
+        hideStatus.setOnCheckedChangeListener(null)
+        hideStatus.isChecked = config.hideStatusBar
+        hideStatus.setOnCheckedChangeListener { _, checked ->
+            config.hideStatusBar = checked
+            toast(R.string.saving)
+        }
+        val batteryTile = findViewById<SwitchCompat>(R.id.batteryTileSwitch)
+        batteryTile.setOnCheckedChangeListener(null)
+        batteryTile.isChecked = config.showBatteryTile
+        batteryTile.setOnCheckedChangeListener { _, checked ->
+            config.showBatteryTile = checked
+            if (checked && config.tiles.none { it.kind == Tile.Kind.GALLERY || it.kind == Tile.Kind.BATTERY }) {
+                toast(R.string.battery_no_gallery)
+            } else toast(R.string.saving)
+        }
         val sw = findViewById<SwitchCompat>(R.id.wechatSwitch)
         sw.setOnCheckedChangeListener(null)
         sw.isChecked = config.wechatEnabled

@@ -1,11 +1,12 @@
 package com.family.home
 
 import android.content.Intent
-import android.os.Build
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -13,6 +14,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.family.home.data.BatteryReading
 import com.family.home.data.ConfigRepository
 import com.family.home.data.Tile
 import com.family.home.ui.TileView
@@ -42,13 +45,18 @@ class HomeActivity : AppCompatActivity() {
     private var systemBottom = 0
     private var systemLeft = 0
     private var systemRight = 0
+    private var batteryRegistered = false
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_BATTERY_CHANGED) updateBattery(BatteryReading.fromIntent(intent))
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_home)
-        showStatusBar()
-
         config = ConfigRepository.get(this)
+        applyStatusBar()
         bindSystemInsets()
         selectedTileId = savedInstanceState?.getString("selectedTileId")
         Speaker.init(this)
@@ -65,12 +73,34 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyStatusBar()
         reserveHomeBarSpace()
         bind()
         bindWallpaper()
         pendingIndex = -1
         selectedIndex = data.indexOfFirst { it.id == selectedTileId }
         tiles.forEachIndexed { index, tile -> tile.highlighted = index == selectedIndex }
+        if (!batteryRegistered) {
+            ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+            batteryRegistered = true
+        }
+        updateBattery(BatteryReading.read(this))
+    }
+
+    override fun onPause() {
+        if (batteryRegistered) {
+            unregisterReceiver(batteryReceiver)
+            batteryRegistered = false
+        }
+        super.onPause()
+    }
+
+    private fun updateBattery(reading: BatteryReading) {
+        data.forEachIndexed { index, tile ->
+            if (tile.kind == Tile.Kind.BATTERY) {
+                tiles.getOrNull(index)?.setBattery(reading.percent, getString(reading.adviceResource()))
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -95,7 +125,9 @@ class HomeActivity : AppCompatActivity() {
             systemLeft = safe.left
             systemRight = safe.right
             val scrim = findViewById<View>(R.id.homeStatusScrim)
-            scrim.layoutParams = scrim.layoutParams.apply { height = systemTop }
+            scrim.layoutParams = scrim.layoutParams.apply {
+                height = if (config.hideStatusBar) 0 else systemTop
+            }
             reserveHomeBarSpace()
             insets
         }
@@ -104,11 +136,11 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) showStatusBar()
+        if (hasFocus && ::config.isInitialized) applyStatusBar()
     }
 
-    private fun showStatusBar() {
-        // 时间、电量和信号始终可见；导航栏是否存在交给系统和配套模块处理。
+    private fun applyStatusBar() {
+        // 只控制首页状态栏；导航栏由系统和模块处理，家属设置页保留系统状态栏。
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         window.attributes = window.attributes.apply {
@@ -118,18 +150,25 @@ class HomeActivity : AppCompatActivity() {
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.isStatusBarContrastEnforced = false
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.show(WindowInsets.Type.statusBars())
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (config.hideStatusBar) {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
         } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            controller.show(WindowInsetsCompat.Type.statusBars())
         }
+        ViewCompat.requestApplyInsets(findViewById(R.id.homeRoot))
     }
 
     private fun bind() {
         data.clear()
         data.addAll(config.tiles)
+        if (config.showBatteryTile) {
+            val index = data.indexOfFirst { it.kind == Tile.Kind.GALLERY }
+            if (index >= 0) data[index] = data[index].copy(
+                kind = Tile.Kind.BATTERY, label = getString(R.string.battery_title), photoPath = null, voicePath = null
+            )
+        }
         tiles.forEachIndexed { i, v ->
             val t = data.getOrNull(i)
             if (t == null) {
@@ -166,23 +205,19 @@ class HomeActivity : AppCompatActivity() {
     private fun loadIcon(pkg: String?): android.graphics.Bitmap? {
         if (pkg == null) return null
         return runCatching {
-            val d = packageManager.getApplicationIcon(pkg)
+            val installed = packageManager.getApplicationIcon(pkg)
+            val d = if (pkg == "com.ss.android.ugc.aweme") {
+                ContextCompat.getDrawable(this, R.drawable.ic_music_white) ?: installed
+            } else if (installed is android.graphics.drawable.AdaptiveIconDrawable) {
+                installed.foreground
+            } else installed
+            d.mutate().setTint(android.graphics.Color.WHITE)
             val w = d.intrinsicWidth.coerceAtLeast(192)
             val h = d.intrinsicHeight.coerceAtLeast(192)
             val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
             val c = android.graphics.Canvas(bmp)
-            if (d is android.graphics.drawable.AdaptiveIconDrawable) {
-                // MIUI 会把应用图标先裁成圆角方块；改画原始前景、背景，再由卡片统一裁圆。
-                val insetX = w / 4
-                val insetY = h / 4
-                listOfNotNull(d.background, d.foreground).forEach { layer ->
-                    layer.setBounds(-insetX, -insetY, w + insetX, h + insetY)
-                    layer.draw(c)
-                }
-            } else {
-                d.setBounds(0, 0, w, h)
-                d.draw(c)
-            }
+            d.setBounds(0, 0, w, h)
+            d.draw(c)
             bmp
         }.getOrNull()
     }
@@ -191,6 +226,11 @@ class HomeActivity : AppCompatActivity() {
 
     private fun onTileClick(index: Int) {
         val now = SystemClock.uptimeMillis()
+        if (data.getOrNull(index)?.kind == Tile.Kind.BATTERY) {
+            select(index, now)
+            pendingIndex = -1
+            return
+        }
         if (pendingIndex == index && now - pendingAt <= confirmWindow) {
             execute(index)
             pendingIndex = -1
@@ -208,6 +248,12 @@ class HomeActivity : AppCompatActivity() {
 
         val t = data.getOrNull(index) ?: return
         selectedTileId = t.id
+        if (t.kind == Tile.Kind.BATTERY) {
+            val reading = BatteryReading.read(this)
+            updateBattery(reading)
+            Speaker.say(reading.speech(this))
+            return
+        }
         val voice = t.voicePath?.let { File(it) }?.takeIf { it.exists() }
         Speaker.say(t.label, voice)
     }
@@ -219,6 +265,7 @@ class HomeActivity : AppCompatActivity() {
             Tile.Kind.PERSON -> startWeChatCall(t)
             Tile.Kind.APP -> launchApp(t.pkg)
             Tile.Kind.GALLERY -> startActivity(Intent(this, GalleryActivity::class.java))
+            Tile.Kind.BATTERY -> Speaker.say(BatteryReading.read(this).speech(this))
         }
     }
 

@@ -38,6 +38,42 @@
             android:text="@string/overlay_settings"
             android:textSize="18sp" />
 
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/hideStatusSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:padding="12dp"
+            android:text="@string/hide_status_switch"
+            android:textColor="@color/white"
+            android:textSize="18sp" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/batteryTileSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:padding="12dp"
+            android:text="@string/battery_tile_switch"
+            android:textColor="@color/white"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/openGalleryBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:text="@string/open_gallery"
+            android:textSize="18sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="12dp"
+            android:text="@string/speech_max_volume_note"
+            android:textColor="@color/white"
+            android:textSize="16sp" />
+
         <!-- ============ 家人 ============ -->
         <TextView
             android:layout_width="match_parent"
@@ -188,6 +224,16 @@
             android:padding="12dp"
             android:textColor="@color/white"
             android:textSize="18sp" />
+
+        <TextView
+            android:id="@+id/diagNavigation"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#1AFFFFFF"
+            android:padding="12dp"
+            android:textColor="@color/white"
+            android:textSize="16sp" />
 
         <Button
             android:id="@+id/speechTestBtn"

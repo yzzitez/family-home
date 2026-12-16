@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -73,6 +74,7 @@ class WeChatCallService : AccessibilityService() {
     private var resettingContacts = true
     private var backTries = 0
     private var lastBackAt = 0L
+    private var sawWeChat = false
     private var weChatActivity = ""
 
     /** 是否真的收到过微信的窗口状态变化，用来判断"微信起来了"而不是"残留的旧窗口"。 */
@@ -205,6 +207,7 @@ class WeChatCallService : AccessibilityService() {
         resettingContacts = true
         backTries = 0
         lastBackAt = 0L
+        sawWeChat = false
         stableTicks = 0
         awayTicks = 0
         lastForegroundPkg = null
@@ -293,17 +296,22 @@ class WeChatCallService : AccessibilityService() {
         val root = foregroundRoot() ?: return false
         val pkg = root.packageName?.toString()
         if (pkg != CallBridge.WECHAT_PKG) {
+            if (sawWeChat && pkg != null) {
+                fail(getString(R.string.call_fail_left_wechat))
+                return false
+            }
             lastForegroundPkg = pkg
             stableTicks = 0
             return false
         }
+        sawWeChat = true
         if (pkg == lastForegroundPkg) stableTicks++ else {
             lastForegroundPkg = pkg
             stableTicks = 0
         }
         val needTicks = if (weChatEventSeen) 1 else 2
         if (stableTicks < needTicks) return false
-        // 微信可能停在聊天/详情页；有限次数返回首页，通话页和可见通话按钮出现时立即停手。
+        // 微信可能停在聊天/详情页；只点明确可见的页内返回按钮，不盲按系统返回退出微信。
         if (weChatActivity.contains("voip", ignoreCase = true) ||
             findNode(root, "挂断") != null || findNode(root, "取消通话") != null) {
             fail(getString(R.string.call_fail_already_calling))
@@ -312,9 +320,12 @@ class WeChatCallService : AccessibilityService() {
         if (findNode(root, T_CONTACTS) == null) {
             val now = SystemClock.uptimeMillis()
             if (backTries < 4 && now - lastBackAt >= 900L) {
-                backTries++
-                lastBackAt = now
-                performGlobalAction(GLOBAL_ACTION_BACK)
+                val back = findToolbarBack(root)
+                if (back != null && clickUp(back)) {
+                    backTries++
+                    lastBackAt = now
+                    ConfigRepository.get(this).recordNavigationAction(getString(R.string.navigation_wechat_back, stamp()))
+                }
             }
             return false
         }
@@ -446,9 +457,12 @@ class WeChatCallService : AccessibilityService() {
      * 从自身向上找最近的可点击容器；动作失败时不继续点更大的祖先容器。
      */
     private fun clickUp(node: AccessibilityNodeInfo): Boolean {
+        if (node.packageName?.toString() != CallBridge.WECHAT_PKG) return false
+        val expectedWindow = node.windowId
         var walk: AccessibilityNodeInfo? = node
         var guard = 0
         while (walk != null && guard < MAX_UP_LEVELS) {
+            if (walk.packageName?.toString() != CallBridge.WECHAT_PKG || walk.windowId != expectedWindow) return false
             if (walk.isVisibleToUser && walk.isEnabled && walk.isClickable) {
                 return walk.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
@@ -457,6 +471,28 @@ class WeChatCallService : AccessibilityService() {
         }
 
         return false
+    }
+
+    /** 仅匹配微信左上角明确标注“返回”的可见按钮；不做坐标点击，也不把聊天文字当返回。 */
+    private fun findToolbarBack(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val page = Rect()
+        root.getBoundsInScreen(page)
+        if (page.isEmpty) return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addLast(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 2000) {
+            val node = queue.removeFirst()
+            if (node.packageName?.toString() == CallBridge.WECHAT_PKG && node.isVisibleToUser && node.isEnabled &&
+                node.contentDescription?.toString()?.trim() == "返回") {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                if (!bounds.isEmpty && bounds.centerX() < page.left + page.width() * 0.25f &&
+                    bounds.centerY() < page.top + page.height() * 0.18f && page.contains(bounds)) return node
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.addLast(it) }
+        }
+        return null
     }
 
     /** 悬浮回家条可能成为活动窗口；只穿过自家悬浮层，绝不穿过其它应用操作后台微信。 */

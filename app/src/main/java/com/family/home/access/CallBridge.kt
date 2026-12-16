@@ -72,6 +72,7 @@ object CallBridge {
 
         // 先写任务再启动微信：服务是被窗口事件唤醒的，顺序反过来会读到空任务
         putPending(app, name)
+        config.lastNavigationAction = ""
         config.lastCallResult = app.getString(R.string.call_state_pending, name)
 
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)

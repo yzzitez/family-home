@@ -33,6 +33,8 @@ object Speaker {
     private var lastFailure = R.string.speech_engine_failed
     private var engines = ArrayDeque<String?>()
     private var player: MediaPlayer? = null
+    private var savedMediaVolume: Int? = null
+    private var volumeSession = 0
     private val main = Handler(Looper.getMainLooper())
     private val audio = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -109,13 +111,23 @@ object Speaker {
         engine.setSpeechRate(0.85f)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                main.post {
+                    if (current == attempt && utteranceId == "familyhome-$generation") restoreMediaVolume()
+                }
+            }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                main.post {
+                    if (current == attempt && utteranceId == "familyhome-$generation") restoreMediaVolume()
+                }
+            }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 main.post {
                     if (current == attempt && utteranceId == "familyhome-$generation") {
                         state = R.string.speech_engine_failed
                         ready = false
+                        restoreMediaVolume()
                         showFailure()
                     }
                 }
@@ -137,22 +149,28 @@ object Speaker {
             pending = null
             releasePlayer()
             tts?.stop()
+            restoreMediaVolume()
             if (voice != null && voice.isFile) {
                 runCatching {
                     player = MediaPlayer().apply {
                         setAudioAttributes(audio)
                         setDataSource(voice.absolutePath)
-                        setOnPreparedListener { if (current == generation) it.start() }
+                        setOnPreparedListener {
+                            if (current == generation) {
+                                runCatching { maximizeMediaVolume(); it.start() }
+                                    .onFailure { releasePlayer(); restoreMediaVolume(); speakText(text) }
+                            }
+                        }
                         setOnCompletionListener {
-                            if (current == generation) { releasePlayer(); speakText(text) }
+                            if (current == generation) { releasePlayer(); restoreMediaVolume(); speakText(text) }
                         }
                         setOnErrorListener { _, _, _ ->
-                            if (current == generation) { releasePlayer(); speakText(text) }
+                            if (current == generation) { releasePlayer(); restoreMediaVolume(); speakText(text) }
                             true
                         }
                         prepareAsync()
                     }
-                }.onFailure { releasePlayer(); speakText(text) }
+                }.onFailure { releasePlayer(); restoreMediaVolume(); speakText(text) }
             } else {
                 speakText(text)
             }
@@ -160,17 +178,46 @@ object Speaker {
     }
 
     private fun speakText(text: String) {
-        if (text.isBlank()) return
+        if (text.isBlank()) { restoreMediaVolume(); return }
         if (!ready) {
+            restoreMediaVolume()
             if (initializing) pending = text else showFailure()
             return
         }
+        maximizeMediaVolume()
         val result = runCatching { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "familyhome-$generation") }
             .getOrNull()
         if (result != TextToSpeech.SUCCESS) {
             state = R.string.speech_engine_failed
             ready = false
+            restoreMediaVolume()
             showFailure()
+        }
+    }
+
+    /** 每段实际播放前调到最大，结束/失败/停止时恢复原媒体音量。 */
+    private fun maximizeMediaVolume() {
+        runCatching {
+            val manager = app?.getSystemService(AudioManager::class.java) ?: return
+            if (savedMediaVolume == null) savedMediaVolume = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
+            val current = generation
+            val session = ++volumeSession
+            // 个别引擎异常时不回调完成，最长 30 秒恢复音量，避免一直留下最大媒体音量。
+            main.postDelayed({ if (current == generation && session == volumeSession) restoreMediaVolume() }, 30_000L)
+        }
+    }
+
+    private fun restoreMediaVolume() {
+        volumeSession++
+        val original = savedMediaVolume ?: return
+        savedMediaVolume = null
+        runCatching {
+            val manager = app?.getSystemService(AudioManager::class.java) ?: return
+            // 老人播放中手动调低过音量时尊重手动选择，避免结束后又把音量抬高。
+            if (manager.getStreamVolume(AudioManager.STREAM_MUSIC) == manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) {
+                manager.setStreamVolume(AudioManager.STREAM_MUSIC, original, 0)
+            }
         }
     }
 
@@ -183,6 +230,7 @@ object Speaker {
     }
 
     private fun showFailure() {
+        restoreMediaVolume()
         val context = app ?: return
         val now = SystemClock.uptimeMillis()
         if (now - noticeAt < 5_000L) return
@@ -201,6 +249,7 @@ object Speaker {
             pending = null
             releasePlayer()
             tts?.stop()
+            restoreMediaVolume()
         }
     }
 }

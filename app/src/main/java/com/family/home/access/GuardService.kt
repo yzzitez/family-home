@@ -52,7 +52,7 @@ class GuardService : AccessibilityService() {
         // 通知栏 / 最近任务的类名特征。AOSP 与 MIUI 各报一套，靠关键字覆盖，
         // 再用窗口类型（TYPE_NOTIFICATION）兜底，不依赖单一类名。
         val NOTIFICATION_HINTS = arrayOf(
-            "NotificationShade", "NotificationPanel", "ShadeWindowView", "StatusBar"
+            "NotificationShade", "NotificationPanel", "ShadeWindowView"
         )
         val RECENTS_HINTS = arrayOf("Recents", "RecentTasks", "Overview")
     }
@@ -128,14 +128,19 @@ class GuardService : AccessibilityService() {
     // ---- 通知栏 / 最近任务 ----
 
     private fun isNotificationPanel(event: AccessibilityEvent): Boolean {
-        val cls = event.className?.toString() ?: ""
-        if (NOTIFICATION_HINTS.any { cls.contains(it) }) return true
-        // 类名不认识的机型，翻窗口列表看根节点类名兜底（无障碍里没有「通知面板」这种窗口类型）
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return false
-        val ws = windows ?: return false
-        for (w in ws) {
-            val rootCls = w.root?.className?.toString() ?: continue
-            if (NOTIFICATION_HINTS.any { rootCls.contains(it, ignoreCase = true) }) return true
+        val cls = event.className?.toString().orEmpty()
+        // 普通 StatusBar 的更新不是打开了通知面板；只在当前活动/焦点系统窗口确实为面板时返回。
+        val roots = windows.orEmpty().filter { it.isActive || it.isFocused }.mapNotNull { it.root }.toMutableList()
+        rootInActiveWindow?.let { roots.add(it) }
+        for (root in roots) {
+            if (root.packageName?.toString() != SYS_UI || !root.isVisibleToUser) continue
+            val bounds = android.graphics.Rect()
+            root.getBoundsInScreen(bounds)
+            if (bounds.height() < resources.displayMetrics.heightPixels * 0.35f) continue
+            val rootCls = root.className?.toString().orEmpty()
+            if (NOTIFICATION_HINTS.any { rootCls.contains(it, ignoreCase = true) } ||
+                (root.windowId == event.windowId && NOTIFICATION_HINTS.any { cls.contains(it, ignoreCase = true) })) return true
         }
         return false
     }
@@ -145,16 +150,15 @@ class GuardService : AccessibilityService() {
      * 所以不按包名判断，只认类名关键字 + 窗口根节点的类名。
      */
     private fun looksLikeRecents(event: AccessibilityEvent): Boolean {
-        val cls = event.className?.toString() ?: ""
-        if (RECENTS_HINTS.any { cls.contains(it, ignoreCase = true) }) return true
-        // 只有"窗口切换"这一条事件值得去翻窗口列表；内容变化事件量太大，翻窗口会让主线程发烫
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return false
-
-        val ws = windows ?: return false
-        for (w in ws) {
-            val root = runCatching { w.root }.getOrNull() ?: continue
-            val rootCls = root.className?.toString() ?: ""
-            if (RECENTS_HINTS.any { rootCls.contains(it, ignoreCase = true) }) return true
+        val cls = event.className?.toString().orEmpty()
+        val roots = windows.orEmpty().filter { it.isActive || it.isFocused }.mapNotNull { it.root }.toMutableList()
+        rootInActiveWindow?.let { roots.add(it) }
+        for (root in roots) {
+            if (!root.isVisibleToUser) continue
+            val rootCls = root.className?.toString().orEmpty()
+            if (RECENTS_HINTS.any { rootCls.contains(it, ignoreCase = true) } ||
+                (root.windowId == event.windowId && RECENTS_HINTS.any { cls.contains(it, ignoreCase = true) })) return true
         }
         return false
     }
@@ -163,7 +167,10 @@ class GuardService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         if (now - lastBackAt < BACK_COOLDOWN_MS) return
         lastBackAt = now
-        runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+        if (runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)) {
+            val stamp = android.text.format.DateFormat.format("MM-dd HH:mm:ss", System.currentTimeMillis()).toString()
+            ConfigRepository.get(this).recordNavigationAction(getString(R.string.navigation_guard_back, stamp))
+        }
     }
 
     // ---- 微信来电 ----

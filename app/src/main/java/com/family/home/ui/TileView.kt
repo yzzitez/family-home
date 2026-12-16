@@ -13,7 +13,8 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.View
-import androidx.core.graphics.ColorUtils
+import android.view.animation.AccelerateDecelerateInterpolator
+import com.family.home.R
 import com.family.home.data.Tile
 
 /**
@@ -63,6 +64,23 @@ class TileView @JvmOverloads constructor(
     private var labelLayout: StaticLayout? = null
     private val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val rect = RectF()
+    private val glowRect = RectF()
+    private var batteryPercent: Int? = null
+    private var batteryAdvice = ""
+    private val batteryPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        isFakeBoldText = true
+        textAlign = Paint.Align.CENTER
+    }
+
+    fun setBattery(percent: Int?, advice: String) {
+        if (batteryPercent == percent && batteryAdvice == advice) return
+        batteryPercent = percent
+        batteryAdvice = advice
+        labelLayout = null
+        contentDescription = if (percent == null) advice else context.getString(R.string.battery_accessibility, percent, advice)
+        invalidate()
+    }
 
     fun setPhoto(bmp: Bitmap?) {
         photo = bmp
@@ -82,10 +100,12 @@ class TileView @JvmOverloads constructor(
 
     private fun startBreath() {
         anim?.cancel()
-        anim = ValueAnimator.ofFloat(0.35f, 1f).apply {
-            duration = 900
+        breath = 0f
+        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1_600
             repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.RESTART
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener {
                 breath = it.animatedValue as Float
                 invalidate()
@@ -105,6 +125,12 @@ class TileView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        // 离开桌面停止重绘，返回时恢复；白色边框不随动画暂停消失。
+        if (visibility == VISIBLE && highlighted) startBreath() else stopBreath()
+    }
+
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
         labelLayout = null
@@ -118,12 +144,13 @@ class TileView @JvmOverloads constructor(
         fillPaint.color = bgColor
         canvas.drawRoundRect(rect, r, r, fillPaint)
 
-        // 浅色块用黑字、深色块用白字，照片和文字不依赖单一颜色辨认。
-        val foreground = if (ColorUtils.calculateLuminance(bgColor) > 0.179) Color.BLACK else Color.WHITE
+        // 名称、占位图标和选中边框统一白色，不再根据背景切成黑色。
+        val foreground = Color.WHITE
         textPaint.color = foreground
         textPaint.textSize = minOf(30f * resources.displayMetrics.scaledDensity, rect.height() * 0.23f)
         val labelWidth = (rect.width() - dp(24f)).toInt().coerceAtLeast(1)
-        val text = labelLayout ?: StaticLayout.Builder.obtain(label, 0, label.length, textPaint, labelWidth)
+        val caption = if (kind == Tile.Kind.BATTERY) batteryAdvice else label
+        val text = labelLayout ?: StaticLayout.Builder.obtain(caption, 0, caption.length, textPaint, labelWidth)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setIncludePad(false)
             .setMaxLines(2)
@@ -137,17 +164,20 @@ class TileView @JvmOverloads constructor(
         val top = rect.top + ((rect.height() - blockHeight) / 2f).coerceAtLeast(dp(8f))
         val cy = top + imgD / 2f
         val target = photo ?: icon
-        if (target != null) {
+        if (kind == Tile.Kind.BATTERY) {
+            drawBattery(canvas, cx, cy, imgD)
+        } else if (target != null) {
             canvas.save()
             val circle = android.graphics.Path().apply {
                 addCircle(cx, cy, imgD / 2f, android.graphics.Path.Direction.CW)
             }
             canvas.clipPath(circle)
-            // 旧式图标可能已带透明圆角；补满圆形底色，不能只裁剪后仍露出方形轮廓。
+            // 白色单色应用图标配淡白圆底，与人物占位图标统一。
             if (photo == null && icon != null) {
-                fillPaint.color = Color.BLACK
-                fillPaint.alpha = 255
+                fillPaint.color = Color.WHITE
+                fillPaint.alpha = 28
                 canvas.drawCircle(cx, cy, imgD / 2f, fillPaint)
+                fillPaint.alpha = 255
             }
             val side = minOf(target.width, target.height).toFloat()
             // 源矩形必须是整型 Rect（Canvas 没有 RectF 源的 drawBitmap 重载）
@@ -165,7 +195,7 @@ class TileView @JvmOverloads constructor(
         }
 
         // 大字完整显示两行；超长名称省略，辅助朗读仍保留完整称呼。
-        if (label.isNotEmpty()) {
+        if (caption.isNotEmpty()) {
             canvas.save()
             canvas.translate(cx - labelWidth / 2f, top + imgD + dp(14f))
             text.draw(canvas)
@@ -174,15 +204,53 @@ class TileView @JvmOverloads constructor(
 
         // 高亮
         if (highlighted) {
-            glowPaint.strokeWidth = dp(14f)
             glowPaint.color = Color.WHITE
-            glowPaint.alpha = (70 * breath).toInt()
-            canvas.drawRoundRect(rect, r, r, glowPaint)
+            // 三层柔光缓慢往返，取消每轮从亮到暗的瞬间跳变；不使用昂贵的实时模糊。
+            for (layer in 3 downTo 1) {
+                val spread = dp(layer * (0.6f + 0.35f * breath))
+                glowRect.set(rect)
+                glowRect.inset(-spread, -spread)
+                glowPaint.strokeWidth = dp(3f + layer * 1.3f)
+                glowPaint.alpha = ((14 + 18 * breath) / layer).toInt()
+                canvas.drawRoundRect(glowRect, r + spread, r + spread, glowPaint)
+            }
 
             strokePaint.strokeWidth = dp(6f)
-            strokePaint.color = foreground
+            strokePaint.color = Color.WHITE
+            strokePaint.alpha = 255
             canvas.drawRoundRect(rect, r, r, strokePaint)
         }
+    }
+
+    private fun drawBattery(canvas: Canvas, cx: Float, cy: Float, diameter: Float) {
+        if (diameter <= 0f) return
+        val radius = diameter / 2f
+        fillPaint.color = Color.WHITE
+        fillPaint.alpha = 28
+        canvas.drawCircle(cx, cy, radius, fillPaint)
+        fillPaint.alpha = 255
+        strokePaint.color = Color.WHITE
+        strokePaint.alpha = 255
+        strokePaint.strokeWidth = dp(3f)
+        val left = cx - radius * 0.55f
+        val top = cy - radius * 0.60f
+        val right = cx + radius * 0.55f
+        val bottom = cy - radius * 0.12f
+        canvas.drawRoundRect(left, top, right, bottom, dp(4f), dp(4f), strokePaint)
+        canvas.drawRect(right, top + (bottom - top) * 0.30f, right + radius * 0.10f,
+            bottom - (bottom - top) * 0.30f, fillPaint)
+        val fraction = (batteryPercent ?: 0) / 100f
+        val inset = minOf(dp(5f), (bottom - top) * 0.20f)
+        if (fraction > 0f) canvas.drawRect(left + inset, top + inset,
+            left + inset + (right - left - 2 * inset) * fraction, bottom - inset, fillPaint)
+        val value = batteryPercent?.let { context.getString(R.string.battery_percent, it) }
+            ?: context.getString(R.string.battery_percent_unknown)
+        batteryPaint.textSize = radius * 0.66f
+        val available = diameter * 0.87f
+        val measured = batteryPaint.measureText(value)
+        if (measured > available) batteryPaint.textSize *= available / measured
+        val baseline = cy + radius * 0.46f - (batteryPaint.ascent() + batteryPaint.descent()) / 2f
+        canvas.drawText(value, cx, baseline, batteryPaint)
     }
 
     private fun drawPlaceholder(canvas: Canvas, centerX: Float, centerY: Float, diameter: Float, foreground: Int) {

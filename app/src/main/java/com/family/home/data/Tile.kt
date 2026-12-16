@@ -7,6 +7,7 @@ import org.json.JSONObject
  * PERSON  = 家人，点两次发起微信视频
  * APP     = 普通应用（抖音）
  * GALLERY = 相册
+ * BATTERY = 电量（可由首页相册格临时替换显示，不删除原配置）
  */
 data class Tile(
     val id: String,
@@ -18,7 +19,7 @@ data class Tile(
     val pkg: String? = null,
     val voicePath: String? = null
 ) {
-    enum class Kind { PERSON, APP, GALLERY }
+    enum class Kind { PERSON, APP, GALLERY, BATTERY }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)

@@ -258,6 +258,8 @@ class HomeBarService : Service() {
     // ---------------- 跳转 ----------------
 
     private fun openHome() {
+        val stamp = android.text.format.DateFormat.format("MM-dd HH:mm:ss", System.currentTimeMillis()).toString()
+        config.recordNavigationAction(getString(R.string.navigation_home_bar, stamp))
         // singleTask 的 HomeActivity + REORDER_TO_FRONT：已经在栈里就拎到最前面并走 onNewIntent，
         // 不会给老人堆出一叠首页。
         val i = Intent(this, HomeActivity::class.java).apply {
